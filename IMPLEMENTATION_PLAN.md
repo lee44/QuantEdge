@@ -37,7 +37,7 @@ Acceptance criteria: a local user can view deterministic quotes/account state, s
 
 Acceptance criteria: all state survives restart; users are isolated; the paper adapter passes contract tests; broker reconciliation handles unknown/time-out states.
 
-Current verification: backend compilation and the focused fake-client Alpaca contract test pass. The full backend suite is currently blocked before collection by an incompatible installed `pydantic`/`pydantic-core` environment, and `ruff` is not installed in the active interpreter. Docker startup, PostgreSQL migration execution, Redis runtime behavior, and the full LAN browser workflow remain unverified.
+Current verification: the paper-trading migration chain is repaired and applied to the local SQLite database, including the `broker_order_id` column. The focused trading and fake-client Alpaca tests pass (11 tests), and the pinned Redis client is installed in the active backend environment. Docker startup, PostgreSQL migration execution, and the full LAN browser workflow remain unverified.
 
 ## Phase 3: strategies and automation — planned
 
