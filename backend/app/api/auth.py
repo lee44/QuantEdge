@@ -28,6 +28,7 @@ class UserRead(BaseModel):
     id: str
     email: str
     role: str
+    is_active: bool
 
 class UserCreate(Credentials):
     role: str = Field(pattern="^(ADMIN|TRADER|ANALYST|VIEWER)$")

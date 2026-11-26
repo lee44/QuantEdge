@@ -78,19 +78,23 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
 
 
 settings = get_settings()
-app = FastAPI(title=settings.app_name, version="0.1.0", lifespan=lifespan)
-app.add_middleware(
-    CORSMiddleware,
+fastapi_app = FastAPI(title=settings.app_name, version="0.1.0", lifespan=lifespan)
+fastapi_app.include_router(router, prefix="/api/v1")
+fastapi_app.include_router(auth_router, prefix="/api/v1")
+
+# Keep CORS outside FastAPI's error middleware so even an unexpected 500 response
+# remains readable by an allowed browser origin. Otherwise the browser replaces the
+# useful backend response with a misleading "blocked by CORS policy" error.
+app = CORSMiddleware(
+    app=fastapi_app,
     allow_origins=settings.cors_origins,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
     allow_headers=["*"],
 )
-app.include_router(router, prefix="/api/v1")
-app.include_router(auth_router, prefix="/api/v1")
 
 
-@app.websocket("/api/v1/ws")
+@fastapi_app.websocket("/api/v1/ws")
 async def websocket_events(websocket: WebSocket) -> None:
     user = websocket.app.state.auth.authenticate(websocket.cookies.get("qe_session"))
     if user is None:
