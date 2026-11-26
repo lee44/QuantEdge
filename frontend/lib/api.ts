@@ -39,6 +39,7 @@ export type Order = {
   rejection_reason: string | null;
 };
 export type User = { id: string; email: string; role: "ADMIN" | "TRADER" | "ANALYST" | "VIEWER"; is_active: boolean };
+export type ScreenerRow = { symbol: string; last: string; change_percent: string; short_average: string; long_average: string; trend: string; volume: number };
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const csrf = typeof document === "undefined"
@@ -91,5 +92,11 @@ export const api = {
   setKillSwitch: (active: boolean) => request<{ active: boolean }>("/risk/kill-switch", {
     method: "PUT", body: JSON.stringify({ active, acknowledgment: "Confirmed in simulation workspace" }),
   }),
+  screener: () => request<ScreenerRow[]>("/screener"),
+  advisory: (symbol: string) => request<{ analysis: { action: string; reason: string; disclaimer: string } }>(`/advisory/${symbol}`),
+  news: () => request<Array<{ id: string; symbol: string; title: string; summary: string; source: string; published_at: string }>>("/news"),
+  notifications: () => request<Array<{ id: string; type: string; message: string; created_at: string; read: boolean }>>("/notifications"),
+  audit: () => request<Array<{ id: string; event_type: string; resource_id: string | null; detail: string | null; created_at: string }>>("/audit"),
+  performance: () => request<{ starting_equity: string; current_equity: string; return_percent: string }>("/performance"),
 };
 

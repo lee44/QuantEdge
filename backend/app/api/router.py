@@ -16,7 +16,9 @@ from app.api.schemas import (
     PositionRead,
     QuoteRead,
     WatchlistItem, WatchlistUpdate,
+    StrategyDraft,
 )
+from app.phase5 import advisory, summarize_symbol
 from pydantic import BaseModel, Field
 
 class RiskProfileUpdate(BaseModel):
@@ -70,6 +72,66 @@ async def add_watchlist(payload: WatchlistUpdate, request: Request, user: Authen
 @router.delete("/watchlist/{symbol}", status_code=status.HTTP_204_NO_CONTENT)
 async def remove_watchlist(symbol: str, request: Request, user: AuthenticatedUser = Depends(current_user), _csrf: None = Depends(csrf_protected)) -> None:
     request.app.state.trading.repository.remove_watchlist(user.id, symbol)
+
+
+@router.get("/screener")
+async def screener(request: Request, _user: AuthenticatedUser = Depends(current_user)) -> list[dict[str, object]]:
+    results: list[dict[str, object]] = []
+    for symbol in request.app.state.market_data.symbols():
+        quote = request.app.state.market_data.get_quote(symbol)
+        results.append(summarize_symbol(symbol, request.app.state.market_data.get_bars(symbol, 30), quote.last))
+    return sorted(results, key=lambda item: item["change_percent"], reverse=True)
+
+
+@router.post("/strategies/draft")
+async def draft_strategy(payload: StrategyDraft, _user: AuthenticatedUser = Depends(current_user)) -> dict[str, object]:
+    return {
+        "name": payload.name,
+        "symbol": payload.symbol.upper(),
+        "kind": "ema_trend",
+        "parameters": {"fast_period": payload.fast_period, "slow_period": payload.slow_period, "quantity": payload.quantity},
+        "execution": "proposal_only",
+        "description": "Generates a signal proposal when the fast average crosses the slow average; execution remains a separate risk-gated action.",
+    }
+
+
+@router.get("/advisory/{symbol}")
+async def advisory_analysis(symbol: str, request: Request, _user: AuthenticatedUser = Depends(current_user)) -> dict[str, object]:
+    try:
+        quote = request.app.state.market_data.get_quote(symbol)
+        summary = summarize_symbol(quote.symbol, request.app.state.market_data.get_bars(quote.symbol, 30), quote.last)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return {"analysis": advisory(summary), "metrics": summary}
+
+
+@router.get("/news")
+async def news(request: Request, _user: AuthenticatedUser = Depends(current_user)) -> list[dict[str, object]]:
+    """Deterministic local news feed; no external provider or credentials in simulation."""
+    return [{"id": f"sim-{symbol.lower()}", "symbol": symbol, "title": f"{symbol} simulated market brief", "summary": "Synthetic research context for the local simulation environment.", "source": "QuantEdge Simulation", "published_at": request.app.state.market_data.get_quote(symbol).timestamp} for symbol in request.app.state.market_data.symbols()]
+
+
+@router.get("/notifications")
+async def notifications(request: Request, user: AuthenticatedUser = Depends(current_user)) -> list[dict[str, object]]:
+    events = request.app.state.trading.repository.list_audit_events(user.id, 20)
+    return [{"id": event.id, "type": event.event_type, "message": f"{event.event_type}: {event.detail or 'recorded'}", "created_at": event.created_at, "read": False} for event in events]
+
+
+@router.get("/audit")
+async def audit(request: Request, user: AuthenticatedUser = Depends(current_user), limit: int = 100) -> list[dict[str, object]]:
+    if not 1 <= limit <= 200:
+        raise HTTPException(status_code=422, detail="limit must be between 1 and 200")
+    events = request.app.state.trading.repository.list_audit_events(user.id, limit)
+    return [{"id": event.id, "event_type": event.event_type, "resource_id": event.resource_id, "detail": event.detail, "created_at": event.created_at} for event in events]
+
+
+@router.get("/performance")
+async def performance(request: Request, user: AuthenticatedUser = Depends(current_user)) -> dict[str, object]:
+    snapshots = request.app.state.trading.repository.list_portfolio_snapshots(user.id)
+    account = request.app.state.trading.account(user.id)
+    starting = account.starting_equity
+    current = account.cash + sum((position.market_value(request.app.state.market_data.get_quote(position.symbol).last) for position in account.positions.values()), Decimal("0"))
+    return {"starting_equity": starting, "current_equity": current.quantize(MONEY), "return_percent": ((current - starting) / starting * Decimal("100")).quantize(Decimal("0.01")) if starting else Decimal("0"), "snapshots": [{"created_at": item.created_at, "equity": item.equity} for item in snapshots]}
 
 
 @router.get("/quotes/{symbol}", response_model=QuoteRead)

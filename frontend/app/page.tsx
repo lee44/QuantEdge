@@ -8,6 +8,8 @@ import { AuthGate } from "@/components/auth-gate";
 import { UserManagement } from "@/components/user-management";
 import { MarketBrowser } from "@/components/market-browser";
 import { useState } from "react";
+import { Phase5Panel } from "@/components/phase5-panel";
+import { Phase5Activity } from "@/components/phase5-activity";
 
 const money = (value?: string) => value ? Number(value).toLocaleString("en-US", { style: "currency", currency: "USD" }) : "—";
 
@@ -62,6 +64,8 @@ function AuthenticatedDashboard() {
             <OrderTicket symbol={orderSymbol} onSymbolChange={setOrderSymbol} />
             <section className="panel positions" id="portfolio"><div className="panel-heading"><div><span className="eyebrow">HOLDINGS</span><h2>Open positions</h2></div><span>{account.data?.positions.length ?? 0} positions</span></div>{account.data?.positions.length ? <table><thead><tr><th>Symbol</th><th>Quantity</th><th>Avg. entry</th><th>Market value</th><th>P&amp;L</th></tr></thead><tbody>{account.data.positions.map((position) => <tr key={position.symbol}><td><b>{position.symbol}</b></td><td>{position.quantity}</td><td>{money(position.average_entry_price)}</td><td>{money(position.market_value)}</td><td className={Number(position.unrealized_pl) >= 0 ? "positive" : "negative"}>{money(position.unrealized_pl)}</td></tr>)}</tbody></table> : <div className="empty"><WalletCards /><strong>No open positions</strong><span>Submit a {environmentLabel} buy order to begin.</span></div>}</section>
             <section className="panel activity-panel" id="orders"><div className="panel-heading"><div><span className="eyebrow">EXECUTION</span><h2>Recent orders</h2></div><span>{orders.data?.length ?? 0} total</span></div><div className="order-list">{orders.data?.slice(0, 5).map((order) => <div key={order.id}><span className={`side ${order.side.toLowerCase()}`}>{order.side}</span><b>{order.symbol}</b><span>{order.quantity} shares</span><span className="order-status">{order.status.replaceAll("_", " ")}</span></div>)}{!orders.data?.length && <div className="empty compact"><CircleDollarSign /><strong>No order activity</strong><span>Your {environmentLabel} orders will appear here.</span></div>}</div></section>
+            <Phase5Panel />
+            <Phase5Activity />
           </div>
         </div>
       </main>
