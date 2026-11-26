@@ -1,0 +1,40 @@
+from functools import lru_cache
+from typing import Literal
+
+from pydantic import Field, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    app_name: str = "QuantEdge AI"
+    app_env: Literal["development", "test", "staging", "production"] = "development"
+    trading_mode: Literal["simulation", "paper", "live"] = "simulation"
+    live_trading_enabled: bool = False
+    cors_origins: list[str] | str = ["http://localhost:3000"]
+    log_level: str = "INFO"
+    max_order_notional: int = Field(default=25_000, gt=0)
+    max_position_percent: int = Field(default=25, gt=0, le=100)
+    max_order_quantity: int = Field(default=10_000, gt=0)
+    quote_max_age_seconds: int = Field(default=30, gt=0)
+
+    @field_validator("cors_origins", mode="before")
+    @classmethod
+    def parse_origins(cls, value: object) -> object:
+        if isinstance(value, str) and not value.startswith("["):
+            return [part.strip() for part in value.split(",") if part.strip()]
+        return value
+
+    def model_post_init(self, __context: object) -> None:
+        if self.trading_mode == "live" and not self.live_trading_enabled:
+            raise ValueError("TRADING_MODE=live requires LIVE_TRADING_ENABLED=true")
+        if self.app_env == "production" and self.trading_mode == "simulation":
+            # Production simulation deployments are valid and useful.
+            return
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
+

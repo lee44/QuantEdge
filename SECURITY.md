@@ -1,0 +1,23 @@
+# Security and Threat Model
+
+## Current posture
+
+This slice is local simulation software. It holds no broker secrets and cannot place paper or live orders. CORS is restricted to configured origins, inputs are schema validated, money uses decimal arithmetic, every order passes risk checks, idempotency suppresses duplicate requests, and bounded event queues prevent a slow WebSocket client from causing unbounded memory growth.
+
+## Trust boundaries
+
+- Browser input, strategy rules, market/news documents, AI output, and WebSocket messages are untrusted.
+- Brokerage and market-data secrets must remain server-side and must be encrypted at rest.
+- Broker events are authoritative but still require signature/transport validation and lifecycle validation.
+- AI services may provide advice only and must never receive execution credentials or broker tools.
+
+## Before any network deployment
+
+Implement secure cookie authentication, CSRF defenses, server-side RBAC, per-user ownership filters, rate limiting, durable audit logs, encrypted credentials, TLS termination, secret rotation, dependency/container scanning, PostgreSQL permissions, Redis authentication/network isolation, and sensitive-log redaction.
+
+## Live-trading gate
+
+Live mode remains disabled until server configuration, dedicated credentials, administrator authorization, explicit acknowledgment, risk limits, connectivity testing, reconciliation, durable audit logs, and an operational emergency kill switch are independently verified. A frontend toggle is never sufficient.
+
+Stop orders and risk limits cannot guarantee maximum losses during gaps, slippage, outages, or execution failures.
+

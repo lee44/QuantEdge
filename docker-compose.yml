@@ -1,0 +1,48 @@
+services:
+  backend:
+    build: ./backend
+    environment:
+      APP_ENV: development
+      TRADING_MODE: simulation
+      LIVE_TRADING_ENABLED: "false"
+      CORS_ORIGINS: http://localhost:3000
+    ports: ["8000:8000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v1/health/live')"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        NEXT_PUBLIC_API_URL: http://localhost:8000/api/v1
+    ports: ["3000:3000"]
+    depends_on:
+      backend:
+        condition: service_healthy
+  postgres:
+    image: postgres:16.6-alpine
+    environment:
+      POSTGRES_DB: quantedge
+      POSTGRES_USER: quantedge
+      POSTGRES_PASSWORD: quantedge-local-only
+    volumes: ["postgres_data:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U quantedge"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+  redis:
+    image: redis:7.4.1-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes: ["redis_data:/data"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+volumes:
+  postgres_data:
+  redis_data:
+
