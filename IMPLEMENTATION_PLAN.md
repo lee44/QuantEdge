@@ -31,11 +31,13 @@ Acceptance criteria: a local user can view deterministic quotes/account state, s
 - [x] Redis Streams event bus with event IDs, replay, heartbeats, and user-scoped reconnect filtering
 - [x] Quote cache with freshness timestamps and server-side trading role gates
 - [x] Configurable persistent risk profiles and admin user/session management API
-- [ ] Role-management UI and paper brokerage adapter
-- Alpaca paper adapter verified against the official SDK
-- Watchlists, historical bars, charting, and reconciliation
+- [ ] Role-management UI
+- [ ] Alpaca paper adapter behind the broker interface, verified against the official SDK
+- [ ] Watchlists, historical bars, charting, and reconciliation
 
 Acceptance criteria: all state survives restart; users are isolated; the paper adapter passes contract tests; broker reconciliation handles unknown/time-out states.
+
+Current verification: backend compilation and the local backend suite pass (10 tests). Docker startup, PostgreSQL migration execution, Redis runtime behavior, and the full LAN browser workflow remain unverified.
 
 ## Phase 3: strategies and automation — planned
 
