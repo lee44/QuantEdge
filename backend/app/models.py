@@ -108,6 +108,55 @@ class OrderEventRecord(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class ExecutionRecord(Base):
+    __tablename__ = "executions"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    order_id: Mapped[str] = mapped_column(ForeignKey("orders.id", ondelete="CASCADE"), index=True)
+    quantity: Mapped[Decimal] = mapped_column(Numeric(20, 8))
+    price: Mapped[Decimal] = mapped_column(Numeric(20, 8))
+    executed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    broker_execution_id: Mapped[str | None] = mapped_column(String(128), unique=True)
+
+
+class RiskProfileRecord(Base):
+    __tablename__ = "risk_profiles"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), unique=True)
+    max_order_notional: Mapped[Decimal] = mapped_column(Numeric(20, 8))
+    max_position_percent: Mapped[Decimal] = mapped_column(Numeric(10, 4))
+    max_order_quantity: Mapped[Decimal] = mapped_column(Numeric(20, 8))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class RiskEventRecord(Base):
+    __tablename__ = "risk_events"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    order_id: Mapped[str | None] = mapped_column(ForeignKey("orders.id", ondelete="SET NULL"))
+    approved: Mapped[bool] = mapped_column(Boolean)
+    reasons: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class PortfolioSnapshotRecord(Base):
+    __tablename__ = "portfolio_snapshots"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    account_id: Mapped[str] = mapped_column(ForeignKey("brokerage_accounts.id", ondelete="CASCADE"), index=True)
+    cash: Mapped[Decimal] = mapped_column(Numeric(20, 8))
+    equity: Mapped[Decimal] = mapped_column(Numeric(20, 8))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+
+
+class CashFlowRecord(Base):
+    __tablename__ = "cash_flows"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    account_id: Mapped[str] = mapped_column(ForeignKey("brokerage_accounts.id", ondelete="CASCADE"), index=True)
+    amount: Mapped[Decimal] = mapped_column(Numeric(20, 8))
+    reason: Mapped[str] = mapped_column(String(80))
+    order_id: Mapped[str | None] = mapped_column(ForeignKey("orders.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class AuditLogRecord(Base):
     __tablename__ = "audit_logs"
 

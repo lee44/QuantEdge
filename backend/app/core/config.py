@@ -27,6 +27,7 @@ class Settings(BaseSettings):
     max_position_percent: int = Field(default=25, gt=0, le=100)
     max_order_quantity: int = Field(default=10_000, gt=0)
     quote_max_age_seconds: int = Field(default=30, gt=0)
+    redis_url: str | None = None
 
     @field_validator("cors_origins", mode="before")
     @classmethod

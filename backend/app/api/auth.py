@@ -29,6 +29,13 @@ class UserRead(BaseModel):
     email: str
     role: str
 
+class UserCreate(Credentials):
+    role: str = Field(pattern="^(ADMIN|TRADER|ANALYST|VIEWER)$")
+
+class UserUpdate(BaseModel):
+    role: str | None = Field(default=None, pattern="^(ADMIN|TRADER|ANALYST|VIEWER)$")
+    active: bool | None = None
+
 
 def current_user(
     request: Request,
@@ -40,6 +47,14 @@ def current_user(
             status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required"
         )
     return user
+
+
+def require_roles(*roles: str):
+    def dependency(user: AuthenticatedUser = Depends(current_user)) -> AuthenticatedUser:
+        if user.role not in roles:
+            raise HTTPException(status_code=403, detail="Insufficient role")
+        return user
+    return dependency
 
 
 def csrf_protected(
@@ -91,6 +106,25 @@ async def login(payload: Credentials, request: Request, response: Response) -> A
 @router.get("/me", response_model=UserRead)
 async def me(user: AuthenticatedUser = Depends(current_user)) -> AuthenticatedUser:
     return user
+
+
+@router.get("/users", response_model=list[UserRead])
+async def users(request: Request, _user: AuthenticatedUser = Depends(require_roles("ADMIN"))) -> list[AuthenticatedUser]:
+    return request.app.state.auth.list_users()
+
+@router.post("/users", response_model=UserRead, status_code=201)
+async def create_user(payload: UserCreate, request: Request, _admin: AuthenticatedUser = Depends(require_roles("ADMIN")), _csrf: None = Depends(csrf_protected)) -> AuthenticatedUser:
+    try: return request.app.state.auth.create_user(str(payload.email), payload.password, payload.role)
+    except AuthenticationError as exc: raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+@router.patch("/users/{user_id}", response_model=UserRead)
+async def update_user(user_id: str, payload: UserUpdate, request: Request, _admin: AuthenticatedUser = Depends(require_roles("ADMIN")), _csrf: None = Depends(csrf_protected)) -> AuthenticatedUser:
+    try: return request.app.state.auth.update_user(user_id, role=payload.role, active=payload.active)
+    except AuthenticationError as exc: raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+@router.post("/users/{user_id}/revoke-sessions", status_code=204)
+async def revoke_sessions(user_id: str, request: Request, _admin: AuthenticatedUser = Depends(require_roles("ADMIN")), _csrf: None = Depends(csrf_protected)) -> None:
+    request.app.state.auth.revoke_sessions(user_id)
 
 
 @router.post(

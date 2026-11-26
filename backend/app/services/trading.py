@@ -92,7 +92,8 @@ class TradingService:
         self.broker.account = account
         self.risk.kill_switch_active = kill_switch
         price = quote.ask if side is Side.BUY else quote.bid
-        decision = self.risk.evaluate(order, price, account)
+        profile = self.repository.risk_profile(user_id)
+        decision = self.risk.evaluate(order, price, account, limits=profile) if profile else self.risk.evaluate(order, price, account)
         if not decision.approved:
             order.status = OrderStatus.RISK_REJECTED
             order.rejection_reason = "; ".join(decision.reasons)
@@ -103,8 +104,8 @@ class TradingService:
         else:
             order.status = OrderStatus.APPROVED
             self.broker.execute(order, price)
-        self.repository.save(user_id, order, self.broker.account, "order.updated")
-        await self.publish({"type": "order.updated", "order_id": order.id, "status": order.status})
+        self.repository.save(user_id, order, self.broker.account, "order.updated", risk_approved=decision.approved, risk_reasons=decision.reasons)
+        await self.publish({"type": "order.updated", "user_id": user_id, "order_id": order.id, "status": order.status.value})
         return order, decision, False
 
     async def cancel_order(self, order_id: str, user_id: str) -> Order:

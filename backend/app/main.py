@@ -18,6 +18,7 @@ from app.brokers.simulation import SimulatedBroker
 from app.core.config import get_settings
 from app.database import create_database_engine, create_session_factory, initialize_database
 from app.market_data.simulation import SimulatedMarketData
+from app.market_data.cache import QuoteCache
 from app.realtime import EventHub
 from app.repositories.trading import TradingRepository
 from app.risk.service import RiskService
@@ -28,7 +29,7 @@ from app.services.trading import TradingService
 @asynccontextmanager
 async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
     settings = get_settings()
-    events = EventHub()
+    events = EventHub(settings.redis_url)
     engine = create_database_engine(settings.database_url)
     initialize_database(engine)
     session_factory = create_session_factory(engine)
@@ -40,6 +41,7 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
     )
     app.state.events = events
     app.state.market_data = market_data
+    app.state.quote_cache = QuoteCache(settings.redis_url, settings.quote_max_age_seconds)
     app.state.risk = risk
     app.state.auth = AuthService(session_factory, settings.session_ttl_hours)
     app.state.trading = TradingService(
@@ -78,7 +80,9 @@ async def websocket_events(websocket: WebSocket) -> None:
         return
     await websocket.accept()
     try:
-        async for event in websocket.app.state.events.subscribe():
+        async for event in websocket.app.state.events.subscribe(websocket.query_params.get("last_event_id")):
+            if event.get("user_id") not in (None, user.id):
+                continue
             await websocket.send_json(event)
     except WebSocketDisconnect:
         return

@@ -10,7 +10,7 @@ from argon2.exceptions import InvalidHashError, VerifyMismatchError
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.models import AccountRecord, AuditLogRecord, SessionRecord, UserRecord
+from app.models import AccountRecord, AuditLogRecord, SessionRecord, UserRecord, RiskProfileRecord
 
 SESSION_COOKIE = "qe_session"
 CSRF_COOKIE = "qe_csrf"
@@ -52,6 +52,40 @@ class AuthService:
     def has_users(self) -> bool:
         with self.factory() as session:
             return bool(session.scalar(select(func.count()).select_from(UserRecord)))
+
+    def list_users(self) -> list[AuthenticatedUser]:
+        with self.factory() as session:
+            return [self._user(record) for record in session.scalars(select(UserRecord).order_by(UserRecord.email)).all()]
+
+    def create_user(self, email: str, password: str, role: str) -> AuthenticatedUser:
+        if role not in {"ADMIN", "TRADER", "ANALYST", "VIEWER"}:
+            raise AuthenticationError("Invalid role")
+        with self.factory.begin() as session:
+            normalized = email.strip().lower()
+            if session.scalar(select(UserRecord).where(UserRecord.email == normalized)):
+                raise AuthenticationError("Email is already registered")
+            user = UserRecord(email=normalized, password_hash=self.passwords.hash(password), role=role)
+            session.add(user); session.flush()
+            session.add(AccountRecord(user_id=user.id, environment="SIMULATION"))
+            session.add(AuditLogRecord(event_type="auth.user_created", resource_id=user.id, detail=role))
+            return self._user(user)
+
+    def update_user(self, user_id: str, *, role: str | None = None, active: bool | None = None) -> AuthenticatedUser:
+        if role is not None and role not in {"ADMIN", "TRADER", "ANALYST", "VIEWER"}:
+            raise AuthenticationError("Invalid role")
+        with self.factory.begin() as session:
+            user = session.get(UserRecord, user_id)
+            if user is None: raise AuthenticationError("User not found")
+            if role is not None: user.role = role
+            if active is not None: user.is_active = active
+            session.add(AuditLogRecord(event_type="auth.user_updated", resource_id=user.id, detail=f"role={user.role};active={user.is_active}"))
+            return self._user(user)
+
+    def revoke_sessions(self, user_id: str) -> None:
+        with self.factory.begin() as session:
+            for item in session.scalars(select(SessionRecord).where(SessionRecord.user_id == user_id, SessionRecord.revoked_at.is_(None))).all():
+                item.revoked_at = datetime.now(UTC)
+            session.add(AuditLogRecord(event_type="auth.sessions_revoked", resource_id=user_id))
 
     def bootstrap_admin(self, email: str, password: str) -> AuthenticatedUser:
         normalized = email.strip().lower()
