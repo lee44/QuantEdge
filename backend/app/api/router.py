@@ -8,12 +8,14 @@ from app.api.auth import csrf_protected, current_user, require_roles
 from app.core.config import get_settings
 from app.api.schemas import (
     AccountRead,
+    BarRead,
     KillSwitchUpdate,
     OrderCreate,
     OrderRead,
     OrderSubmission,
     PositionRead,
     QuoteRead,
+    WatchlistItem, WatchlistUpdate,
 )
 from pydantic import BaseModel, Field
 
@@ -51,6 +53,24 @@ async def assets(
 ) -> dict[str, list[str]]:
     return {"symbols": request.app.state.market_data.symbols()}
 
+@router.get("/watchlist", response_model=list[WatchlistItem])
+async def watchlist(request: Request, user: AuthenticatedUser = Depends(current_user)) -> list[object]:
+    return request.app.state.trading.repository.list_watchlist(user.id)
+
+@router.post("/watchlist", response_model=WatchlistItem, status_code=status.HTTP_201_CREATED)
+async def add_watchlist(payload: WatchlistUpdate, request: Request, user: AuthenticatedUser = Depends(current_user), _csrf: None = Depends(csrf_protected)) -> object:
+    try:
+        request.app.state.market_data.get_quote(payload.symbol)
+        return request.app.state.trading.repository.add_watchlist(user.id, payload.symbol)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+@router.delete("/watchlist/{symbol}", status_code=status.HTTP_204_NO_CONTENT)
+async def remove_watchlist(symbol: str, request: Request, user: AuthenticatedUser = Depends(current_user), _csrf: None = Depends(csrf_protected)) -> None:
+    request.app.state.trading.repository.remove_watchlist(user.id, symbol)
+
 
 @router.get("/quotes/{symbol}", response_model=QuoteRead)
 async def quote(
@@ -63,6 +83,21 @@ async def quote(
             if (datetime.now(UTC) - cached_at).total_seconds() <= request.app.state.quote_cache.max_age_seconds:
                 return quote
         return (await request.app.state.quote_cache.put(request.app.state.market_data.get_quote(symbol)))[0]
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("/bars/{symbol}", response_model=list[BarRead])
+async def bars(
+    symbol: str,
+    request: Request,
+    limit: int = 30,
+    _user: AuthenticatedUser = Depends(current_user),
+) -> list[object]:
+    if not 2 <= limit <= 365:
+        raise HTTPException(status_code=422, detail="limit must be between 2 and 365")
+    try:
+        return list(request.app.state.market_data.get_bars(symbol, limit))
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 

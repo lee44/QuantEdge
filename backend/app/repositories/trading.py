@@ -12,6 +12,7 @@ from app.models import (
     PositionRecord,
     ExecutionRecord, PortfolioSnapshotRecord, CashFlowRecord, RiskEventRecord,
     RiskProfileRecord,
+    WatchlistRecord,
 )
 
 
@@ -52,6 +53,22 @@ class TradingRepository:
         with self.factory() as session:
             record = session.scalar(select(RiskProfileRecord).where(RiskProfileRecord.user_id == user_id))
             return None if record is None else (record.max_order_notional, record.max_position_percent, record.max_order_quantity)
+
+    def list_watchlist(self, user_id: str) -> list[WatchlistRecord]:
+        with self.factory() as session:
+            return list(session.scalars(select(WatchlistRecord).where(WatchlistRecord.user_id == user_id).order_by(WatchlistRecord.created_at)).all())
+
+    def add_watchlist(self, user_id: str, symbol: str) -> WatchlistRecord:
+        normalized = symbol.upper().strip()
+        with self.factory.begin() as session:
+            if session.scalar(select(WatchlistRecord).where(WatchlistRecord.user_id == user_id, WatchlistRecord.symbol == normalized)):
+                raise ValueError("symbol is already in the watchlist")
+            record = WatchlistRecord(user_id=user_id, symbol=normalized)
+            session.add(record); session.flush(); return record
+
+    def remove_watchlist(self, user_id: str, symbol: str) -> None:
+        with self.factory.begin() as session:
+            session.execute(delete(WatchlistRecord).where(WatchlistRecord.user_id == user_id, WatchlistRecord.symbol == symbol.upper().strip()))
 
     def set_risk_profile(self, user_id: str, limits: tuple[object, object, object]) -> None:
         with self.factory.begin() as session:

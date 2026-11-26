@@ -22,6 +22,9 @@ export type Account = {
 };
 
 export type Quote = { symbol: string; bid: string; ask: string; last: string; source: string };
+export type Assets = { symbols: string[] };
+export type Bar = { symbol: string; timestamp: string; open: string; high: string; low: string; close: string; volume: number; source: string };
+export type WatchlistItem = { symbol: string; created_at: string };
 export type Order = {
   id: string;
   client_order_id: string;
@@ -74,7 +77,12 @@ export const api = {
   }),
   logout: () => request<void>("/auth/logout", { method: "POST" }),
   account: () => request<Account>("/account"),
+  assets: () => request<Assets>("/assets"),
   quote: (symbol: string) => request<Quote>(`/quotes/${symbol}`),
+  bars: (symbol: string, limit = 30) => request<Bar[]>(`/bars/${symbol}?limit=${limit}`),
+  watchlist: () => request<WatchlistItem[]>("/watchlist"),
+  addWatchlist: (symbol: string) => request<WatchlistItem>("/watchlist", { method: "POST", body: JSON.stringify({ symbol }) }),
+  removeWatchlist: (symbol: string) => request<void>(`/watchlist/${symbol}`, { method: "DELETE" }),
   orders: () => request<Order[]>("/orders"),
   submitOrder: (payload: object) => request<{ order: Order; risk_approved: boolean; risk_reasons: string[] }>(
     "/orders",

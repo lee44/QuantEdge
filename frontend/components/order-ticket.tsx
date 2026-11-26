@@ -4,9 +4,13 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { api } from "@/lib/api";
 
-export function OrderTicket() {
+type OrderTicketProps = {
+  symbol: string;
+  onSymbolChange: (symbol: string) => void;
+};
+
+export function OrderTicket({ symbol, onSymbolChange }: OrderTicketProps) {
   const client = useQueryClient();
-  const [symbol, setSymbol] = useState("AAPL");
   const [side, setSide] = useState<"BUY" | "SELL">("BUY");
   const [quantity, setQuantity] = useState("1");
   const [message, setMessage] = useState<string | null>(null);
@@ -29,7 +33,7 @@ export function OrderTicket() {
         <button className={side === "BUY" ? "active buy" : ""} onClick={() => setSide("BUY")}>Buy</button>
         <button className={side === "SELL" ? "active sell" : ""} onClick={() => setSide("SELL")}>Sell</button>
       </div>
-      <label>Symbol<input value={symbol} onChange={(e) => setSymbol(e.target.value.toUpperCase())} maxLength={10} /></label>
+      <label>Symbol<input value={symbol} onChange={(e) => onSymbolChange(e.target.value.toUpperCase())} maxLength={10} /></label>
       <div className="quote-line"><span>Bid <strong>${quote.data?.bid ?? "—"}</strong></span><span>Ask <strong>${quote.data?.ask ?? "—"}</strong></span></div>
       <label>Quantity<input type="number" min="0.000001" step="1" value={quantity} onChange={(e) => setQuantity(e.target.value)} /></label>
       <div className="estimate"><span>Estimated value</span><strong>${Number.isFinite(estimate) ? estimate.toLocaleString(undefined, { maximumFractionDigits: 2 }) : "—"}</strong></div>

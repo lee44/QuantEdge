@@ -42,6 +42,18 @@ class Quote:
     source: str = "SIMULATED"
 
 
+@dataclass(frozen=True, slots=True)
+class Bar:
+    symbol: str
+    timestamp: datetime
+    open: Decimal
+    high: Decimal
+    low: Decimal
+    close: Decimal
+    volume: int
+    source: str = "SIMULATED_HISTORICAL"
+
+
 @dataclass(slots=True)
 class Position:
     symbol: str
