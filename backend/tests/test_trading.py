@@ -7,6 +7,12 @@ from fastapi.testclient import TestClient
 from app.main import app, fastapi_app, settings
 
 
+@pytest.fixture(autouse=True)
+def force_simulation_mode() -> None:
+    settings.trading_mode = "simulation"
+    settings.redis_url = None
+
+
 @pytest.fixture
 def client(tmp_path: Path):  # type: ignore[no-untyped-def]
     settings.database_url = f"sqlite:///{(tmp_path / 'test.db').as_posix()}"
@@ -24,6 +30,36 @@ def test_protected_endpoint_requires_authentication(tmp_path: Path) -> None:
     settings.database_url = f"sqlite:///{(tmp_path / 'anonymous.db').as_posix()}"
     with TestClient(app) as anonymous:
         assert anonymous.get("/api/v1/account").status_code == 401
+
+
+def test_historical_bars_are_deterministic_and_end_at_quote(client: TestClient) -> None:
+    first = client.get("/api/v1/bars/AAPL?limit=30")
+    second = client.get("/api/v1/bars/aapl?limit=30")
+    quote = client.get("/api/v1/quotes/AAPL")
+    assert first.status_code == 200
+    assert first.json() == second.json()
+    assert len(first.json()) == 30
+    assert first.json()[-1]["close"] == quote.json()["last"]
+    assert all(
+        Decimal(bar["low"]) <= Decimal(bar["open"]) <= Decimal(bar["high"])
+        and Decimal(bar["low"]) <= Decimal(bar["close"]) <= Decimal(bar["high"])
+        and bar["volume"] > 0
+        for bar in first.json()
+    )
+
+
+def test_historical_bars_validate_symbol_and_limit(client: TestClient) -> None:
+    assert client.get("/api/v1/bars/UNKNOWN").status_code == 404
+    assert client.get("/api/v1/bars/AAPL?limit=1").status_code == 422
+
+def test_watchlist_is_persistent_and_user_scoped(client: TestClient) -> None:
+    added = client.post("/api/v1/watchlist", json={"symbol": "aapl"})
+    assert added.status_code == 201
+    assert added.json()["symbol"] == "AAPL"
+    assert client.get("/api/v1/watchlist").json()[0]["symbol"] == "AAPL"
+    assert client.post("/api/v1/watchlist", json={"symbol": "AAPL"}).status_code == 409
+    assert client.delete("/api/v1/watchlist/AAPL").status_code == 204
+    assert client.get("/api/v1/watchlist").json() == []
 
 
 def test_lan_frontend_origin_passes_cors_preflight(tmp_path: Path) -> None:

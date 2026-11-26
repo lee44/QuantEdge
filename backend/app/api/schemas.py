@@ -52,6 +52,25 @@ class QuoteRead(BaseModel):
     source: str
 
 
+class BarRead(BaseModel):
+    symbol: str
+    timestamp: datetime
+    open: Decimal
+    high: Decimal
+    low: Decimal
+    close: Decimal
+    volume: int
+    source: str
+
+class WatchlistItem(BaseModel):
+    model_config = {"from_attributes": True}
+    symbol: str
+    created_at: datetime
+
+class WatchlistUpdate(BaseModel):
+    symbol: str = Field(min_length=1, max_length=10, pattern=r"^[A-Za-z.]+$")
+
+
 class PositionRead(BaseModel):
     symbol: str
     quantity: Decimal

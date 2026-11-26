@@ -33,11 +33,12 @@ Acceptance criteria: a local user can view deterministic quotes/account state, s
 - [x] Configurable persistent risk profiles and admin user/session management API
 - [x] Role-management UI
 - [x] Alpaca paper adapter behind a broker interface, paper runtime wiring, broker-order persistence, polling/reconciliation, and fake-client contract coverage
-- [ ] Watchlists, historical bars, charting, and broader reconciliation tooling
+- [x] Searchable simulated market browser, deterministic historical OHLCV bars, and quote-to-order-ticket selection
+- [x] Watchlists, historical bars, charting, and broader reconciliation tooling
 
 Acceptance criteria: all state survives restart; users are isolated; the paper adapter passes contract tests; broker reconciliation handles unknown/time-out states.
 
-Current verification: the paper-trading migration chain is repaired and applied to the local SQLite database, including the `broker_order_id` column. The focused trading and fake-client Alpaca tests pass (11 tests), and the pinned Redis client is installed in the active backend environment. Docker startup, PostgreSQL migration execution, and the full LAN browser workflow remain unverified.
+Current verification: watchlists are persisted per user with API coverage, historical bars and market chart sparklines are available from the deterministic market-data service, and paper reconciliation remains broker-status driven. Docker startup, PostgreSQL migration execution, and the full LAN browser workflow remain unverified.
 
 ## Phase 3: strategies and automation — planned
 

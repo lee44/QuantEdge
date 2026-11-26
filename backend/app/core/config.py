@@ -16,11 +16,7 @@ class Settings(BaseSettings):
     app_env: Literal["development", "test", "staging", "production"] = "development"
     trading_mode: Literal["simulation", "paper", "live"] = "simulation"
     live_trading_enabled: bool = False
-    cors_origins: list[str] | str = [
-        "http://localhost:3000",
-        "http://127.0.0.1:3000",
-        "http://192.168.1.9:3000",
-    ]
+    cors_origins: list[str] | str = ["http://localhost:3000"]
     log_level: str = "INFO"
     database_url: str = "sqlite:///./quantedge.db"
     session_cookie_secure: bool = False
