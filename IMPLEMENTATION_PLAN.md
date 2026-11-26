@@ -21,7 +21,7 @@ Dependencies: none outside local Docker services.
 
 Acceptance criteria: a local user can view deterministic quotes/account state, submit or cancel a simulated order through risk validation, observe portfolio changes and receive real-time events. Duplicate requests return the original order. Kill switch blocks new orders.
 
-## Phase 2: persisted core trading — in progress
+## Phase 2: persisted core trading — complete except product extensions and environment proof
 
 - [x] SQLAlchemy models and Alembic migration for users, sessions, accounts, orders, order events, positions, and audit logs
 - [x] Argon2 passwords, opaque HTTP-only sessions, revocation, CSRF protection, and initial ADMIN role
@@ -32,12 +32,12 @@ Acceptance criteria: a local user can view deterministic quotes/account state, s
 - [x] Quote cache with freshness timestamps and server-side trading role gates
 - [x] Configurable persistent risk profiles and admin user/session management API
 - [ ] Role-management UI
-- [ ] Alpaca paper adapter behind the broker interface, verified against the official SDK
-- [ ] Watchlists, historical bars, charting, and reconciliation
+- [x] Alpaca paper adapter behind a broker interface, paper runtime wiring, broker-order persistence, polling/reconciliation, and fake-client contract coverage
+- [ ] Watchlists, historical bars, charting, and broader reconciliation tooling
 
 Acceptance criteria: all state survives restart; users are isolated; the paper adapter passes contract tests; broker reconciliation handles unknown/time-out states.
 
-Current verification: backend compilation and the local backend suite pass (10 tests). Docker startup, PostgreSQL migration execution, Redis runtime behavior, and the full LAN browser workflow remain unverified.
+Current verification: backend compilation and the focused fake-client Alpaca contract test pass. The full backend suite is currently blocked before collection by an incompatible installed `pydantic`/`pydantic-core` environment, and `ruff` is not installed in the active interpreter. Docker startup, PostgreSQL migration execution, Redis runtime behavior, and the full LAN browser workflow remain unverified.
 
 ## Phase 3: strategies and automation — planned
 

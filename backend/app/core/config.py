@@ -28,6 +28,8 @@ class Settings(BaseSettings):
     max_order_quantity: int = Field(default=10_000, gt=0)
     quote_max_age_seconds: int = Field(default=30, gt=0)
     redis_url: str | None = None
+    alpaca_api_key: str | None = None
+    alpaca_secret_key: str | None = None
 
     @field_validator("cors_origins", mode="before")
     @classmethod

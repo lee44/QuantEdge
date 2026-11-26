@@ -16,17 +16,18 @@ from app.models import (
 
 
 class TradingRepository:
-    def __init__(self, factory: sessionmaker[Session]) -> None:
+    def __init__(self, factory: sessionmaker[Session], environment: str = "SIMULATION") -> None:
         self.factory = factory
+        self.environment = environment
 
     def _account_record(self, session: Session, user_id: str) -> AccountRecord:
         record = session.scalar(
             select(AccountRecord).where(
-                AccountRecord.user_id == user_id, AccountRecord.environment == "SIMULATION"
+                AccountRecord.user_id == user_id, AccountRecord.environment == self.environment
             )
         )
         if record is None:
-            record = AccountRecord(user_id=user_id, environment="SIMULATION")
+            record = AccountRecord(user_id=user_id, environment=self.environment)
             session.add(record)
             session.flush()
         return record
@@ -80,6 +81,31 @@ class TradingRepository:
             ).all()
             return [self._to_domain(record) for record in records]
 
+    def pending_orders(self) -> list[tuple[str, Order]]:
+        with self.factory() as session:
+            rows = session.execute(select(AccountRecord.user_id, OrderRecord).join(OrderRecord).where(OrderRecord.status.in_([OrderStatus.SUBMITTED.value, OrderStatus.UNKNOWN.value]))).all()
+            return [(user_id, self._to_domain(order)) for user_id, order in rows]
+
+    def apply_fill(self, user_id: str, order: Order, quantity, price, execution_id: str | None) -> None:
+        account, _ = self.load_account(user_id)
+        current = account.positions.get(order.symbol)
+        value = quantity * price
+        if order.side is Side.BUY:
+            old_qty = current.quantity if current else 0
+            old_cost = old_qty * current.average_entry_price if current else 0
+            account.positions[order.symbol] = Position(order.symbol, old_qty + quantity, (old_cost + value) / (old_qty + quantity))
+            account.cash -= value
+        else:
+            if current is None or current.quantity < quantity:
+                raise ValueError("broker fill exceeds recorded position")
+            current.quantity -= quantity
+            account.cash += value
+            if current.quantity == 0: del account.positions[order.symbol]
+        order.filled_quantity = quantity
+        order.filled_average_price = price
+        order.status = OrderStatus.FILLED
+        self.save(user_id, order, account, "order.filled")
+
     def get_order(self, user_id: str, order_id: str) -> Order | None:
         with self.factory() as session:
             account = self._account_record(session, user_id)
@@ -100,6 +126,7 @@ class TradingRepository:
                     id=order.id,
                     account_id=account_record.id,
                     client_order_id=order.client_order_id,
+                    broker_order_id=order.broker_order_id,
                     idempotency_key=order.idempotency_key,
                     symbol=order.symbol,
                     side=order.side.value,
@@ -116,6 +143,7 @@ class TradingRepository:
                 session.add(existing)
             else:
                 existing.status = order.status.value
+                existing.broker_order_id = order.broker_order_id
                 existing.filled_quantity = order.filled_quantity
                 existing.filled_average_price = order.filled_average_price
                 existing.rejection_reason = order.rejection_reason
@@ -140,8 +168,8 @@ class TradingRepository:
             )
             if order.status is OrderStatus.FILLED and order.filled_average_price is not None:
                 execution_id = f"{order.id}:fill"
-                if session.get(ExecutionRecord, execution_id) is None:
-                    session.add(ExecutionRecord(id=execution_id, order_id=order.id, quantity=order.filled_quantity, price=order.filled_average_price, broker_execution_id=execution_id))
+                if session.scalar(select(ExecutionRecord).where(ExecutionRecord.order_id == order.id, ExecutionRecord.broker_execution_id == (order.broker_order_id or execution_id))) is None:
+                    session.add(ExecutionRecord(id=execution_id, order_id=order.id, quantity=order.filled_quantity, price=order.filled_average_price, broker_execution_id=order.broker_order_id or execution_id))
                     signed_value = order.filled_quantity * order.filled_average_price
                     session.add(CashFlowRecord(account_id=account_record.id, order_id=order.id, amount=(-signed_value if order.side is Side.BUY else signed_value), reason="execution"))
             if risk_approved is not None:
@@ -174,6 +202,7 @@ class TradingRepository:
         return Order(
             id=record.id,
             client_order_id=record.client_order_id,
+            broker_order_id=record.broker_order_id,
             idempotency_key=record.idempotency_key,
             symbol=record.symbol,
             side=Side(record.side),

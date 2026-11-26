@@ -23,6 +23,7 @@ class OrderCreate(BaseModel):
 class OrderRead(BaseModel):
     id: str
     client_order_id: str
+    broker_order_id: str | None
     symbol: str
     side: Side
     quantity: Decimal

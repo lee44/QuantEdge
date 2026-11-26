@@ -25,6 +25,8 @@ class OrderStatus(StrEnum):
     RISK_REJECTED = "RISK_REJECTED"
     APPROVED = "APPROVED"
     ACCEPTED = "ACCEPTED"
+    SUBMITTED = "SUBMITTED"
+    UNKNOWN = "UNKNOWN"
     FILLED = "FILLED"
     CANCELED = "CANCELED"
     REJECTED = "REJECTED"
@@ -60,6 +62,7 @@ class Order:
     limit_price: Decimal | None = None
     id: str = field(default_factory=lambda: str(uuid4()))
     client_order_id: str = field(default_factory=lambda: f"qe-{uuid4().hex}")
+    broker_order_id: str | None = None
     status: OrderStatus = OrderStatus.CREATED
     filled_quantity: Decimal = Decimal("0")
     filled_average_price: Decimal | None = None
