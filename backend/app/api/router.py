@@ -5,6 +5,7 @@ from typing import cast
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 
 from app.api.auth import csrf_protected, current_user, require_roles
+from app.core.config import get_settings
 from app.api.schemas import (
     AccountRead,
     KillSwitchUpdate,
@@ -25,6 +26,7 @@ from app.services.auth import AuthenticatedUser
 from app.services.trading import TradingService
 
 router = APIRouter()
+settings = get_settings()
 
 @router.put("/admin/users/{user_id}/risk-profile")
 async def set_risk_profile(user_id: str, payload: RiskProfileUpdate, request: Request, _admin: AuthenticatedUser = Depends(require_roles("ADMIN")), _csrf: None = Depends(csrf_protected)) -> dict[str, str]:
