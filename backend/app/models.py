@@ -82,6 +82,7 @@ class OrderRecord(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     account_id: Mapped[str] = mapped_column(ForeignKey("brokerage_accounts.id", ondelete="CASCADE"))
     client_order_id: Mapped[str] = mapped_column(String(64))
+    broker_order_id: Mapped[str | None] = mapped_column(String(128), unique=True)
     idempotency_key: Mapped[str] = mapped_column(String(128))
     symbol: Mapped[str] = mapped_column(String(10))
     side: Mapped[str] = mapped_column(String(10))

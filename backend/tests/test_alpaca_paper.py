@@ -1,0 +1,36 @@
+from decimal import Decimal
+from types import SimpleNamespace
+
+from app.brokers.alpaca_paper import AlpacaPaperAdapter
+from app.domain import Order, OrderStatus, OrderType, Side
+
+
+class FakeClient:
+    def __init__(self):
+        self.submitted = None
+        self.result = SimpleNamespace(id="alpaca-1", status="accepted", filled_qty="0", filled_avg_price=None)
+
+    def submit_order(self, *, request):
+        self.submitted = request
+        return SimpleNamespace(id="alpaca-1")
+
+    def get_order_by_id(self, order_id):
+        assert order_id == "alpaca-1"
+        return self.result
+
+    def cancel_order_by_id(self, order_id):
+        assert order_id == "alpaca-1"
+
+
+def test_paper_adapter_submits_with_client_id_and_maps_status():
+    fake = FakeClient()
+    adapter = AlpacaPaperAdapter(api_key="key", secret_key="secret", client=fake)
+    order = Order("AAPL", Side.BUY, Decimal("2"), OrderType.MARKET, "idem-1234")
+    assert adapter.submit(order, idempotency_key="idem-1234") == "alpaca-1"
+    assert fake.submitted.client_order_id == "idem-1234"
+    assert adapter.status("alpaca-1").status is OrderStatus.SUBMITTED
+    fake.result = SimpleNamespace(id="alpaca-1", status="filled", filled_qty="2", filled_avg_price="123.45")
+    filled = adapter.status("alpaca-1")
+    assert filled.status is OrderStatus.FILLED
+    assert filled.quantity == Decimal("2")
+    assert filled.price == Decimal("123.45")

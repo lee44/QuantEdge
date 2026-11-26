@@ -39,7 +39,8 @@ async def live() -> dict[str, str]:
 
 @router.get("/health/ready")
 async def ready() -> dict[str, str]:
-    return {"status": "ready", "broker": "simulation", "market_data": "simulation"}
+    mode = getattr(settings, "trading_mode", "simulation")
+    return {"status": "ready", "broker": mode, "market_data": "simulation"}
 
 
 @router.get("/assets")
@@ -88,12 +89,12 @@ async def account(request: Request, user: AuthenticatedUser = Depends(current_us
         )
     equity = (broker_account.cash + positions_value).quantize(MONEY)
     return AccountRead(
-        trading_mode="SIMULATION",
+        trading_mode=request.app.state.trading.environment,
         cash=broker_account.cash.quantize(MONEY),
         equity=equity,
         buying_power=broker_account.cash.quantize(MONEY),
         positions=positions,
-        data_source="SIMULATED",
+        data_source="SIMULATED" if request.app.state.trading.environment == "SIMULATION" else "ALPACA_PAPER",
     )
 
 

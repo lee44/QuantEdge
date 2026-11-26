@@ -4,7 +4,7 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from decimal import Decimal
 
-from app.brokers.simulation import SimulatedBroker
+from app.brokers.base import BrokerAdapter
 from app.domain import MONEY, Account, Order, OrderStatus, OrderType, Side
 from app.market_data.simulation import SimulatedMarketData
 from app.repositories.trading import TradingRepository
@@ -17,10 +17,11 @@ class TradingService:
     def __init__(
         self,
         market_data: SimulatedMarketData,
-        broker: SimulatedBroker,
+        broker: BrokerAdapter,
         risk: RiskService,
         repository: TradingRepository,
         publish: EventPublisher,
+        environment: str = "SIMULATION",
     ) -> None:
         self.market_data = market_data
         self.broker = broker
@@ -28,6 +29,7 @@ class TradingService:
         self.repository = repository
         self.publish = publish
         self._lock = asyncio.Lock()
+        self.environment = environment
 
     async def submit_order(
         self,
@@ -103,7 +105,11 @@ class TradingService:
             order.status = OrderStatus.ACCEPTED
         else:
             order.status = OrderStatus.APPROVED
-            self.broker.execute(order, price)
+            if self.environment == "SIMULATION":
+                self.broker.execute(order, price)  # type: ignore[attr-defined]
+            else:
+                order.broker_order_id = self.broker.submit(order, idempotency_key=idempotency_key)
+                order.status = OrderStatus.SUBMITTED
         self.repository.save(user_id, order, self.broker.account, "order.updated", risk_approved=decision.approved, risk_reasons=decision.reasons)
         await self.publish({"type": "order.updated", "user_id": user_id, "order_id": order.id, "status": order.status.value})
         return order, decision, False
@@ -136,3 +142,14 @@ class TradingService:
 
     def set_kill_switch(self, user_id: str, active: bool) -> None:
         self.repository.set_kill_switch(user_id, active)
+
+    def reconcile(self) -> None:
+        for user_id, order in self.repository.pending_orders():
+            if not order.broker_order_id:
+                continue
+            state = self.broker.status(order.broker_order_id)
+            if state.status is OrderStatus.FILLED and state.price is not None and state.quantity > 0:
+                self.repository.apply_fill(user_id, order, state.quantity, state.price, state.execution_id)
+            elif state.status in (OrderStatus.CANCELED, OrderStatus.REJECTED):
+                order.status = state.status
+                self.repository.save(user_id, order, self.repository.load_account(user_id)[0], "order.reconciled")

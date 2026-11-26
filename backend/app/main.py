@@ -1,4 +1,5 @@
 import sys
+import asyncio
 from contextlib import asynccontextmanager
 from decimal import Decimal
 from pathlib import Path
@@ -15,6 +16,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api.auth import router as auth_router
 from app.api.router import router
 from app.brokers.simulation import SimulatedBroker
+from app.brokers.alpaca_paper import AlpacaPaperAdapter
 from app.core.config import get_settings
 from app.database import create_database_engine, create_session_factory, initialize_database
 from app.market_data.simulation import SimulatedMarketData
@@ -44,9 +46,23 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
     app.state.quote_cache = QuoteCache(settings.redis_url, settings.quote_max_age_seconds)
     app.state.risk = risk
     app.state.auth = AuthService(session_factory, settings.session_ttl_hours)
-    app.state.trading = TradingService(
-        market_data, SimulatedBroker(), risk, TradingRepository(session_factory), events.publish
-    )
+    broker = SimulatedBroker()
+    environment = "SIMULATION"
+    if settings.trading_mode == "paper":
+        broker = AlpacaPaperAdapter(api_key=settings.alpaca_api_key or "", secret_key=settings.alpaca_secret_key or "")
+        environment = "PAPER"
+    app.state.trading = TradingService(market_data, broker, risk, TradingRepository(session_factory, environment), events.publish, environment=environment)
+    if environment == "PAPER":
+        app.state.trading.reconcile()
+        async def poll_paper_orders() -> None:
+            while True:
+                await asyncio.sleep(5)
+                try:
+                    app.state.trading.reconcile()
+                except Exception:
+                    # Keep polling; an unavailable broker must not mark an order filled.
+                    continue
+        app.state.paper_poll_task = asyncio.create_task(poll_paper_orders())
     if (
         settings.bootstrap_admin_email
         and settings.bootstrap_admin_password
@@ -56,6 +72,8 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
             settings.bootstrap_admin_email, settings.bootstrap_admin_password
         )
     yield
+    if hasattr(app.state, "paper_poll_task"):
+        app.state.paper_poll_task.cancel()
     engine.dispose()
 
 

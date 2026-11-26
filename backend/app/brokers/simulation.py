@@ -34,3 +34,18 @@ class SimulatedBroker:
         order.filled_average_price = fill_price
         order.status = OrderStatus.FILLED
         return order
+
+    def submit(self, order: Order, *, idempotency_key: str) -> str:
+        self.execute(order, order.limit_price or price_for_simulation(order.symbol))
+        return order.client_order_id
+
+    def status(self, broker_order_id: str):
+        from app.brokers.base import BrokerOrderStatus
+        return BrokerOrderStatus(OrderStatus.FILLED, Decimal("0"), None, None)
+
+    def cancel(self, broker_order_id: str) -> None:
+        return None
+
+
+def price_for_simulation(symbol: str) -> Decimal:
+    return Decimal("100")

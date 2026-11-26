@@ -32,12 +32,12 @@ function AuthenticatedDashboard() {
           <a href="#bots"><Bot /> Trading bots</a>
           <a href="#risk"><ShieldCheck /> Risk center</a>
         </nav>
-        <div className="aside-foot"><a href="#settings"><Settings /> Settings</a><div className="connection"><i /> Simulation connected<small>Deterministic market feed</small></div></div>
+        <div className="aside-foot"><a href="#settings"><Settings /> Settings</a><div className="connection"><i /> {account.data?.trading_mode ?? "Simulation"} connected<small>{account.data?.data_source ?? "SIMULATED"} feed</small></div></div>
       </aside>
       <main>
-        <header><div className="search"><Search /><input aria-label="Search symbols" placeholder="Search symbol…" /></div><div className="header-actions"><span className="market-open"><i /> SIMULATION</span><button aria-label="Notifications"><Bell /></button><div className="avatar">QE</div></div></header>
+        <header><div className="search"><Search /><input aria-label="Search symbols" placeholder="Search symbol…" /></div><div className="header-actions"><span className="market-open"><i /> {account.data?.trading_mode ?? "SIMULATION"}</span><button aria-label="Notifications"><Bell /></button><div className="avatar">QE</div></div></header>
         <div className="workspace" id="overview">
-          <div className="title-row"><div><span className="eyebrow">TRADING WORKSPACE</span><h1>Good morning, Trader.</h1><p>Here is your simulated portfolio and execution activity.</p></div><button className="kill" onClick={() => kill.mutate(true)} disabled={kill.isPending}><Octagon /> Activate kill switch</button></div>
+          <div className="title-row"><div><span className="eyebrow">TRADING WORKSPACE</span><h1>Good morning, Trader.</h1><p>Here is your {account.data?.trading_mode?.toLowerCase() ?? "simulation"} portfolio and execution activity.</p></div><button className="kill" onClick={() => kill.mutate(true)} disabled={kill.isPending}><Octagon /> Activate kill switch</button></div>
           <div className="simulation-banner"><ShieldCheck /><div><strong>Safe simulation environment</strong><span>No real funds or brokerage credentials are in use.</span></div><span className="tag">SIMULATED DATA</span></div>
           {account.isError && <div className="error">The API is unavailable. Start the backend and retry.</div>}
           <div className="metrics">

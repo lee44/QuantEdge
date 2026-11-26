@@ -24,6 +24,8 @@ export type Account = {
 export type Quote = { symbol: string; bid: string; ask: string; last: string; source: string };
 export type Order = {
   id: string;
+  client_order_id: string;
+  broker_order_id: string | null;
   symbol: string;
   side: "BUY" | "SELL";
   quantity: string;

@@ -9,3 +9,4 @@ psycopg[binary]==3.2.3
 argon2-cffi==23.1.0
 email-validator==2.2.0
 redis==5.2.1
+alpaca-py==0.38.0
