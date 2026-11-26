@@ -35,6 +35,7 @@ export type Order = {
   filled_average_price: string | null;
   rejection_reason: string | null;
 };
+export type User = { id: string; email: string; role: "ADMIN" | "TRADER" | "ANALYST" | "VIEWER" };
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const csrf = typeof document === "undefined"
@@ -61,6 +62,10 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   me: () => request<{ id: string; email: string; role: string }>("/auth/me"),
+  users: () => request<User[]>("/auth/users"),
+  createUser: (payload: { email: string; password: string; role: User["role"] }) => request<User>("/auth/users", { method: "POST", body: JSON.stringify(payload) }),
+  updateUser: (id: string, payload: { role?: User["role"]; active?: boolean }) => request<User>(`/auth/users/${id}`, { method: "PATCH", body: JSON.stringify(payload) }),
+  revokeUserSessions: (id: string) => request<void>(`/auth/users/${id}/revoke-sessions`, { method: "POST" }),
   login: (email: string, password: string) => request<{ id: string; email: string; role: string }>("/auth/login", {
     method: "POST", body: JSON.stringify({ email, password }),
   }),

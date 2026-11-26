@@ -1,0 +1,16 @@
+"use client";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ShieldCheck, UserRound, UserRoundPlus } from "lucide-react";
+import { FormEvent, useState } from "react";
+import { api, User } from "@/lib/api";
+
+const roles: User["role"][] = ["ADMIN", "TRADER", "ANALYST", "VIEWER"];
+export function UserManagement({ currentUserId }: { currentUserId: string }) {
+  const client = useQueryClient(); const users = useQuery({ queryKey: ["users"], queryFn: api.users });
+  const [email, setEmail] = useState(""); const [password, setPassword] = useState(""); const [role, setRole] = useState<User["role"]>("TRADER"); const [message, setMessage] = useState("");
+  const create = useMutation({ mutationFn: api.createUser, onSuccess: () => { setEmail(""); setPassword(""); setMessage("User created."); void client.invalidateQueries({ queryKey: ["users"] }); }, onError: (e: Error) => setMessage(e.message) });
+  const update = useMutation({ mutationFn: ({ id, payload }: { id: string; payload: { role?: User["role"]; active?: boolean } }) => api.updateUser(id, payload), onSuccess: () => void client.invalidateQueries({ queryKey: ["users"] }), onError: (e: Error) => setMessage(e.message) });
+  const revoke = useMutation({ mutationFn: api.revokeUserSessions, onSuccess: () => setMessage("Sessions revoked."), onError: (e: Error) => setMessage(e.message) });
+  const submit = (event: FormEvent) => { event.preventDefault(); setMessage(""); create.mutate({ email, password, role }); };
+  return <section className="panel user-management" id="settings"><div className="panel-heading"><div><span className="eyebrow">ADMINISTRATION</span><h2>User and role management</h2></div><ShieldCheck /></div><p className="settings-intro">Manage workspace access. Changes apply to new requests immediately.</p><form className="user-create" onSubmit={submit}><label>Email<input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required /></label><label>Temporary password<input type="password" minLength={12} value={password} onChange={(e) => setPassword(e.target.value)} required /></label><label>Role<select value={role} onChange={(e) => setRole(e.target.value as User["role"])}>{roles.map((item) => <option key={item}>{item}</option>)}</select></label><button className="primary" disabled={create.isPending}><UserRoundPlus /> {create.isPending ? "Creating…" : "Create user"}</button></form>{message && <div className="notice" role="status">{message}</div>}<div className="user-list">{users.data?.map((user) => <div className="user-row" key={user.id}><UserRound /><div className="user-identity"><b>{user.email}</b><small>{user.id === currentUserId ? "You" : "Workspace user"}</small></div><select value={user.role} onChange={(e) => update.mutate({ id: user.id, payload: { role: e.target.value as User["role"] } })}>{roles.map((item) => <option key={item}>{item}</option>)}</select><button className="secondary" disabled={user.id === currentUserId} onClick={() => update.mutate({ id: user.id, payload: { active: false } })}>Deactivate</button><button className="text-button" onClick={() => revoke.mutate(user.id)}>Revoke sessions</button></div>)}</div></section>;
+}
