@@ -98,6 +98,11 @@ class TradingRepository:
             ).all()
             return [self._to_domain(record) for record in records]
 
+    def open_order_count(self, user_id: str) -> int:
+        with self.factory() as session:
+            account = self._account_record(session, user_id)
+            return len(session.scalars(select(OrderRecord).where(OrderRecord.account_id == account.id, OrderRecord.status.in_((OrderStatus.ACCEPTED.value, OrderStatus.SUBMITTED.value, OrderStatus.UNKNOWN.value)))).all())
+
     def pending_orders(self) -> list[tuple[str, Order]]:
         with self.factory() as session:
             rows = session.execute(select(AccountRecord.user_id, OrderRecord).join(OrderRecord).where(OrderRecord.status.in_([OrderStatus.SUBMITTED.value, OrderStatus.UNKNOWN.value]))).all()

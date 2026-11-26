@@ -95,7 +95,7 @@ class TradingService:
         self.risk.kill_switch_active = kill_switch
         price = quote.ask if side is Side.BUY else quote.bid
         profile = self.repository.risk_profile(user_id)
-        decision = self.risk.evaluate(order, price, account, limits=profile) if profile else self.risk.evaluate(order, price, account)
+        decision = self.risk.evaluate(order, price, account, limits=profile, open_order_count=self.repository.open_order_count(user_id)) if profile else self.risk.evaluate(order, price, account, open_order_count=self.repository.open_order_count(user_id))
         if not decision.approved:
             order.status = OrderStatus.RISK_REJECTED
             order.rejection_reason = "; ".join(decision.reasons)
