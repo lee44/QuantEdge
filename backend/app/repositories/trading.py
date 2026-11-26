@@ -10,6 +10,8 @@ from app.models import (
     OrderEventRecord,
     OrderRecord,
     PositionRecord,
+    ExecutionRecord, PortfolioSnapshotRecord, CashFlowRecord, RiskEventRecord,
+    RiskProfileRecord,
 )
 
 
@@ -45,6 +47,19 @@ class TradingRepository:
             )
             return account, record.kill_switch_active
 
+    def risk_profile(self, user_id: str) -> tuple[object, object, object] | None:
+        with self.factory() as session:
+            record = session.scalar(select(RiskProfileRecord).where(RiskProfileRecord.user_id == user_id))
+            return None if record is None else (record.max_order_notional, record.max_position_percent, record.max_order_quantity)
+
+    def set_risk_profile(self, user_id: str, limits: tuple[object, object, object]) -> None:
+        with self.factory.begin() as session:
+            record = session.scalar(select(RiskProfileRecord).where(RiskProfileRecord.user_id == user_id))
+            if record is None:
+                record = RiskProfileRecord(user_id=user_id, max_order_notional=limits[0], max_position_percent=limits[1], max_order_quantity=limits[2]); session.add(record)
+            else:
+                record.max_order_notional, record.max_position_percent, record.max_order_quantity = limits
+
     def find_by_idempotency(self, user_id: str, key: str) -> Order | None:
         with self.factory() as session:
             account = self._account_record(session, user_id)
@@ -75,7 +90,7 @@ class TradingRepository:
             )
             return None if record is None else self._to_domain(record)
 
-    def save(self, user_id: str, order: Order, account: Account, event_type: str) -> None:
+    def save(self, user_id: str, order: Order, account: Account, event_type: str, *, risk_approved: bool | None = None, risk_reasons: tuple[str, ...] = ()) -> None:
         with self.factory.begin() as session:
             account_record = self._account_record(session, user_id)
             account_record.cash = account.cash
@@ -123,6 +138,15 @@ class TradingRepository:
                     order_id=order.id, status=order.status.value, detail=order.rejection_reason
                 )
             )
+            if order.status is OrderStatus.FILLED and order.filled_average_price is not None:
+                execution_id = f"{order.id}:fill"
+                if session.get(ExecutionRecord, execution_id) is None:
+                    session.add(ExecutionRecord(id=execution_id, order_id=order.id, quantity=order.filled_quantity, price=order.filled_average_price, broker_execution_id=execution_id))
+                    signed_value = order.filled_quantity * order.filled_average_price
+                    session.add(CashFlowRecord(account_id=account_record.id, order_id=order.id, amount=(-signed_value if order.side is Side.BUY else signed_value), reason="execution"))
+            if risk_approved is not None:
+                session.add(RiskEventRecord(user_id=user_id, order_id=order.id, approved=risk_approved, reasons="; ".join(risk_reasons) or None))
+            session.add(PortfolioSnapshotRecord(account_id=account_record.id, cash=account.cash, equity=account.cash,))
             session.add(
                 AuditLogRecord(
                     user_id=user_id,

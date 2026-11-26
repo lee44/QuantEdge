@@ -1,9 +1,10 @@
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import cast
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 
-from app.api.auth import csrf_protected, current_user
+from app.api.auth import csrf_protected, current_user, require_roles
 from app.api.schemas import (
     AccountRead,
     KillSwitchUpdate,
@@ -13,11 +14,22 @@ from app.api.schemas import (
     PositionRead,
     QuoteRead,
 )
+from pydantic import BaseModel, Field
+
+class RiskProfileUpdate(BaseModel):
+    max_order_notional: Decimal = Field(gt=0)
+    max_position_percent: Decimal = Field(gt=0, le=100)
+    max_order_quantity: Decimal = Field(gt=0)
 from app.domain import MONEY
 from app.services.auth import AuthenticatedUser
 from app.services.trading import TradingService
 
 router = APIRouter()
+
+@router.put("/admin/users/{user_id}/risk-profile")
+async def set_risk_profile(user_id: str, payload: RiskProfileUpdate, request: Request, _admin: AuthenticatedUser = Depends(require_roles("ADMIN")), _csrf: None = Depends(csrf_protected)) -> dict[str, str]:
+    request.app.state.trading.repository.set_risk_profile(user_id, (payload.max_order_notional, payload.max_position_percent, payload.max_order_quantity))
+    return {"status": "updated", "user_id": user_id}
 
 
 @router.get("/health/live")
@@ -42,7 +54,12 @@ async def quote(
     symbol: str, request: Request, _user: AuthenticatedUser = Depends(current_user)
 ) -> object:
     try:
-        return request.app.state.market_data.get_quote(symbol)
+        cached = await request.app.state.quote_cache.get(symbol)
+        if cached is not None:
+            quote, cached_at = cached
+            if (datetime.now(UTC) - cached_at).total_seconds() <= request.app.state.quote_cache.max_age_seconds:
+                return quote
+        return (await request.app.state.quote_cache.put(request.app.state.market_data.get_quote(symbol)))[0]
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
@@ -91,7 +108,7 @@ async def submit_order(
     payload: OrderCreate,
     request: Request,
     idempotency_key: str = Header(min_length=8, max_length=128),
-    user: AuthenticatedUser = Depends(current_user),
+    user: AuthenticatedUser = Depends(require_roles("ADMIN", "TRADER")),
     _csrf: None = Depends(csrf_protected),
 ) -> OrderSubmission:
     try:
@@ -120,7 +137,7 @@ async def submit_order(
 async def cancel_order(
     order_id: str,
     request: Request,
-    user: AuthenticatedUser = Depends(current_user),
+    user: AuthenticatedUser = Depends(require_roles("ADMIN", "TRADER")),
     _csrf: None = Depends(csrf_protected),
 ) -> object:
     try:
@@ -135,7 +152,7 @@ async def cancel_order(
 async def kill_switch(
     payload: KillSwitchUpdate,
     request: Request,
-    user: AuthenticatedUser = Depends(current_user),
+    user: AuthenticatedUser = Depends(require_roles("ADMIN", "TRADER")),
     _csrf: None = Depends(csrf_protected),
 ) -> dict[str, object]:
     request.app.state.trading.set_kill_switch(user.id, payload.active)

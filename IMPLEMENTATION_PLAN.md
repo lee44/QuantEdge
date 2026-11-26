@@ -27,8 +27,11 @@ Acceptance criteria: a local user can view deterministic quotes/account state, s
 - [x] Argon2 passwords, opaque HTTP-only sessions, revocation, CSRF protection, and initial ADMIN role
 - [x] Persistent account, positions, orders, idempotency keys, kill-switch state, and audit events
 - [x] Authenticated WebSocket handshake and user-owned REST resources
-- [ ] Executions, risk profiles, portfolio snapshots, and user administration/RBAC management
-- Redis event bus/cache; durable order event log and restart recovery
+- [x] Executions, persistent risk events, portfolio snapshots, cash-flow records, and initial ADMIN role enforcement
+- [x] Redis Streams event bus with event IDs, replay, heartbeats, and user-scoped reconnect filtering
+- [x] Quote cache with freshness timestamps and server-side trading role gates
+- [x] Configurable persistent risk profiles and admin user/session management API
+- [ ] Role-management UI and paper brokerage adapter
 - Alpaca paper adapter verified against the official SDK
 - Watchlists, historical bars, charting, and reconciliation
 
@@ -57,4 +60,5 @@ Acceptance criteria: all state survives restart; users are isolated; the paper a
 - CI pipeline, AWS Terraform templates, backup/restore and operations runbooks
 
 Live trading remains a separate, disabled milestone requiring independent review, extended paper operation, explicit owner authorization, reconciliation, risk limits, audit durability, and an operational kill switch.
+
 

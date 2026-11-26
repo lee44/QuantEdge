@@ -24,16 +24,17 @@ class RiskService:
         self.max_order_quantity = max_order_quantity
         self.kill_switch_active = False
 
-    def evaluate(self, order: Order, price: Decimal, account: Account) -> RiskDecision:
+    def evaluate(self, order: Order, price: Decimal, account: Account, *, limits: tuple[Decimal, Decimal, Decimal] | None = None) -> RiskDecision:
+        max_order_notional, max_position_percent, max_order_quantity = limits or (self.max_order_notional, self.max_position_percent, self.max_order_quantity)
         notional = order.quantity * price
         reasons: list[str] = []
         if self.kill_switch_active:
             reasons.append("Global kill switch is active")
         if order.quantity <= 0:
             reasons.append("Quantity must be positive")
-        if order.quantity > self.max_order_quantity:
+        if order.quantity > max_order_quantity:
             reasons.append("Quantity exceeds configured maximum")
-        if notional > self.max_order_notional:
+        if notional > max_order_notional:
             reasons.append("Order notional exceeds configured maximum")
         if order.side is Side.BUY:
             if notional > account.cash:
@@ -44,7 +45,7 @@ class RiskService:
             )
             current = account.positions.get(order.symbol)
             current_value = Decimal("0") if current is None else current.quantity * price
-            if equity > 0 and (current_value + notional) / equity * 100 > self.max_position_percent:
+            if equity > 0 and (current_value + notional) / equity * 100 > max_position_percent:
                 reasons.append("Resulting position concentration exceeds configured maximum")
         else:
             position = account.positions.get(order.symbol)
