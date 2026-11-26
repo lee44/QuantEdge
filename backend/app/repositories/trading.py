@@ -98,6 +98,15 @@ class TradingRepository:
             ).all()
             return [self._to_domain(record) for record in records]
 
+    def list_audit_events(self, user_id: str, limit: int = 100) -> list[AuditLogRecord]:
+        with self.factory() as session:
+            return list(session.scalars(select(AuditLogRecord).where(AuditLogRecord.user_id == user_id).order_by(AuditLogRecord.created_at.desc()).limit(limit)).all())
+
+    def list_portfolio_snapshots(self, user_id: str, limit: int = 100) -> list[PortfolioSnapshotRecord]:
+        with self.factory() as session:
+            account = self._account_record(session, user_id)
+            return list(session.scalars(select(PortfolioSnapshotRecord).where(PortfolioSnapshotRecord.account_id == account.id).order_by(PortfolioSnapshotRecord.created_at).limit(limit)).all())
+
     def open_order_count(self, user_id: str) -> int:
         with self.factory() as session:
             account = self._account_record(session, user_id)

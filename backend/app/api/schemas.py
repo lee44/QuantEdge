@@ -92,3 +92,17 @@ class AccountRead(BaseModel):
 class KillSwitchUpdate(BaseModel):
     active: bool
     acknowledgment: str = Field(min_length=3, max_length=200)
+
+
+class StrategyDraft(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    symbol: str = Field(min_length=1, max_length=10, pattern=r"^[A-Za-z.]+$")
+    fast_period: int = Field(ge=2, le=100)
+    slow_period: int = Field(ge=3, le=365)
+    quantity: Decimal = Field(gt=0, decimal_places=6)
+
+    @model_validator(mode="after")
+    def periods_are_ordered(self) -> "StrategyDraft":
+        if self.fast_period >= self.slow_period:
+            raise ValueError("fast_period must be less than slow_period")
+        return self

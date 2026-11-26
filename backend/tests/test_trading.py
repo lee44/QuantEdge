@@ -68,6 +68,34 @@ def test_watchlist_is_persistent_and_user_scoped(client: TestClient) -> None:
     assert client.get("/api/v1/watchlist").json() == []
 
 
+def test_phase5_screener_and_advisory_are_read_only(client: TestClient) -> None:
+    response = client.get("/api/v1/screener")
+    assert response.status_code == 200
+    assert {item["symbol"] for item in response.json()} == {"AAPL", "MSFT", "NVDA", "SPY", "TSLA"}
+    analysis = client.get("/api/v1/advisory/AAPL")
+    assert analysis.status_code == 200
+    assert analysis.json()["analysis"]["action"] in {"watch", "research_buy", "research_sell"}
+    assert "does not place" in analysis.json()["analysis"]["disclaimer"]
+
+
+def test_strategy_builder_rejects_invalid_periods_and_returns_proposal_only(client: TestClient) -> None:
+    invalid = client.post("/api/v1/strategies/draft", json={"name": "bad", "symbol": "AAPL", "fast_period": 20, "slow_period": 10, "quantity": "1"})
+    assert invalid.status_code == 422
+    draft = client.post("/api/v1/strategies/draft", json={"name": "Trend", "symbol": "aapl", "fast_period": 5, "slow_period": 20, "quantity": "2"})
+    assert draft.status_code == 200
+    assert draft.json()["execution"] == "proposal_only"
+
+
+def test_phase5_news_audit_notifications_and_performance_are_available(client: TestClient) -> None:
+    assert client.get("/api/v1/news").status_code == 200
+    assert client.get("/api/v1/notifications").status_code == 200
+    assert client.get("/api/v1/audit").status_code == 200
+    performance = client.get("/api/v1/performance")
+    assert performance.status_code == 200
+    assert performance.json()["starting_equity"] == "100000.00000000"
+    assert client.get("/api/v1/audit?limit=0").status_code == 422
+
+
 def test_lan_frontend_origin_passes_cors_preflight(tmp_path: Path) -> None:
     settings.database_url = f"sqlite:///{(tmp_path / 'cors.db').as_posix()}"
     with TestClient(app) as test_client:

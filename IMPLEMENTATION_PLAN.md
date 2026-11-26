@@ -54,10 +54,16 @@ Current verification: watchlists are persisted per user with API coverage, histo
 - [x] Performance metrics, reports, and benchmark comparison
 - [x] Single-/multi-symbol and walk-forward runs
 
-## Phase 5: advanced product — planned
+## Phase 5: advanced product — vertical slice implemented
 
-- Screener, strategy builder, notifications, news, audit UI, performance analytics
-- Optional advisory AI/ML subsystem, isolated from execution permissions
+- [x] Deterministic authenticated screener over available market symbols
+- [x] Proposal-only strategy builder with validated parameters
+- [x] Advisory analysis endpoint and dashboard panel, isolated from execution permissions
+- [x] Deterministic simulated news feed and user-scoped notifications
+- [x] Read-only user-scoped audit history UI
+- [x] Persisted-snapshot performance summary and dashboard UI
+
+The current Phase 5 slice is research-only: advisory output cannot submit, modify, or cancel orders. Remaining product extensions require their own persistence and UI work.
 
 ## Phase 6: production hardening and deployment — planned
 
