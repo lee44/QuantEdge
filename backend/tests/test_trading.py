@@ -1,15 +1,44 @@
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
-from app.main import app
+from app.main import app, settings
 
 
 @pytest.fixture
-def client():  # type: ignore[no-untyped-def]
+def client(tmp_path: Path):  # type: ignore[no-untyped-def]
+    settings.database_url = f"sqlite:///{(tmp_path / 'test.db').as_posix()}"
     with TestClient(app) as test_client:
+        credentials = {"email": "owner@example.com", "password": "correct-horse-battery-staple"}
+        provisioned = test_client.post("/api/v1/auth/bootstrap", json=credentials)
+        assert provisioned.status_code == 201
+        logged_in = test_client.post("/api/v1/auth/login", json=credentials)
+        assert logged_in.status_code == 200
+        test_client.headers["X-CSRF-Token"] = test_client.cookies["qe_csrf"]
         yield test_client
+
+
+def test_protected_endpoint_requires_authentication(tmp_path: Path) -> None:
+    settings.database_url = f"sqlite:///{(tmp_path / 'anonymous.db').as_posix()}"
+    with TestClient(app) as anonymous:
+        assert anonymous.get("/api/v1/account").status_code == 401
+
+
+def test_lan_frontend_origin_passes_cors_preflight(tmp_path: Path) -> None:
+    settings.database_url = f"sqlite:///{(tmp_path / 'cors.db').as_posix()}"
+    with TestClient(app) as test_client:
+        response = test_client.options(
+            "/api/v1/auth/bootstrap",
+            headers={
+                "Origin": "http://192.168.1.9:3000",
+                "Access-Control-Request-Method": "POST",
+                "Access-Control-Request-Headers": "content-type",
+            },
+        )
+        assert response.status_code == 200
+        assert response.headers["access-control-allow-origin"] == "http://192.168.1.9:3000"
 
 
 def test_buy_updates_account_and_is_idempotent(client: TestClient) -> None:
@@ -23,44 +52,76 @@ def test_buy_updates_account_and_is_idempotent(client: TestClient) -> None:
     assert second.json()["order"]["id"] == first.json()["order"]["id"]
     account = client.get("/api/v1/account").json()
     assert account["cash"] == "97717.80"
-    assert account["positions"][0]["quantity"] == "10"
+    assert Decimal(account["positions"][0]["quantity"]) == Decimal("10")
+
+
+def test_order_submission_requires_csrf(client: TestClient) -> None:
+    csrf = client.headers.pop("X-CSRF-Token")
+    response = client.post(
+        "/api/v1/orders",
+        headers={"Idempotency-Key": "no-csrf-0001"},
+        json={"symbol": "AAPL", "side": "BUY", "quantity": "1", "order_type": "MARKET"},
+    )
+    client.headers["X-CSRF-Token"] = csrf
+    assert response.status_code == 403
 
 
 def test_idempotency_key_cannot_be_reused_for_different_order(client: TestClient) -> None:
     headers = {"Idempotency-Key": "same-key-0001"}
-    first = client.post("/api/v1/orders", json={
-        "symbol": "AAPL", "side": "BUY", "quantity": "1", "order_type": "MARKET"
-    }, headers=headers)
-    second = client.post("/api/v1/orders", json={
-        "symbol": "AAPL", "side": "BUY", "quantity": "2", "order_type": "MARKET"
-    }, headers=headers)
+    first = client.post(
+        "/api/v1/orders",
+        json={"symbol": "AAPL", "side": "BUY", "quantity": "1", "order_type": "MARKET"},
+        headers=headers,
+    )
+    second = client.post(
+        "/api/v1/orders",
+        json={"symbol": "AAPL", "side": "BUY", "quantity": "2", "order_type": "MARKET"},
+        headers=headers,
+    )
     assert first.status_code == 201
     assert second.status_code == 409
     assert "different order" in second.json()["detail"]
 
 
 def test_kill_switch_blocks_order(client: TestClient) -> None:
-    response = client.put("/api/v1/risk/kill-switch", json={"active": True, "acknowledgment": "test"})
+    response = client.put(
+        "/api/v1/risk/kill-switch", json={"active": True, "acknowledgment": "test"}
+    )
     assert response.status_code == 200
-    order = client.post("/api/v1/orders", headers={"Idempotency-Key": "blocked-0001"}, json={
-        "symbol": "MSFT", "side": "BUY", "quantity": "1", "order_type": "MARKET"
-    })
+    order = client.post(
+        "/api/v1/orders",
+        headers={"Idempotency-Key": "blocked-0001"},
+        json={"symbol": "MSFT", "side": "BUY", "quantity": "1", "order_type": "MARKET"},
+    )
     assert order.json()["order"]["status"] == "RISK_REJECTED"
     assert "kill switch" in order.json()["risk_reasons"][0]
 
 
 def test_risk_rejects_concentrated_position(client: TestClient) -> None:
-    response = client.post("/api/v1/orders", headers={"Idempotency-Key": "large-buy-001"}, json={
-        "symbol": "NVDA", "side": "BUY", "quantity": "200", "order_type": "MARKET"
-    })
+    response = client.post(
+        "/api/v1/orders",
+        headers={"Idempotency-Key": "large-buy-001"},
+        json={"symbol": "NVDA", "side": "BUY", "quantity": "200", "order_type": "MARKET"},
+    )
     assert response.json()["risk_approved"] is False
-    assert any("notional" in reason or "concentration" in reason for reason in response.json()["risk_reasons"])
+    assert any(
+        "notional" in reason or "concentration" in reason
+        for reason in response.json()["risk_reasons"]
+    )
 
 
 def test_limit_order_can_be_canceled(client: TestClient) -> None:
-    created = client.post("/api/v1/orders", headers={"Idempotency-Key": "limit-000001"}, json={
-        "symbol": "SPY", "side": "BUY", "quantity": "1", "order_type": "LIMIT", "limit_price": "500"
-    }).json()["order"]
+    created = client.post(
+        "/api/v1/orders",
+        headers={"Idempotency-Key": "limit-000001"},
+        json={
+            "symbol": "SPY",
+            "side": "BUY",
+            "quantity": "1",
+            "order_type": "LIMIT",
+            "limit_price": "500",
+        },
+    ).json()["order"]
     assert created["status"] == "ACCEPTED"
     canceled = client.post(f"/api/v1/orders/{created['id']}/cancel")
     assert canceled.status_code == 200
@@ -70,3 +131,21 @@ def test_limit_order_can_be_canceled(client: TestClient) -> None:
 def test_money_is_decimal() -> None:
     assert Decimal("0.1") + Decimal("0.2") == Decimal("0.3")
 
+
+def test_state_survives_application_restart(tmp_path: Path) -> None:
+    settings.database_url = f"sqlite:///{(tmp_path / 'persistent.db').as_posix()}"
+    credentials = {"email": "owner@example.com", "password": "correct-horse-battery-staple"}
+    with TestClient(app) as first:
+        first.post("/api/v1/auth/bootstrap", json=credentials)
+        first.post("/api/v1/auth/login", json=credentials)
+        first.headers["X-CSRF-Token"] = first.cookies["qe_csrf"]
+        response = first.post(
+            "/api/v1/orders",
+            headers={"Idempotency-Key": "persistent-0001"},
+            json={"symbol": "AAPL", "side": "BUY", "quantity": "1", "order_type": "MARKET"},
+        )
+        assert response.status_code == 201
+    with TestClient(app) as second:
+        assert second.post("/api/v1/auth/login", json=credentials).status_code == 200
+        account = second.get("/api/v1/account").json()
+        assert account["positions"][0]["symbol"] == "AAPL"

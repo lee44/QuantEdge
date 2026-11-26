@@ -72,4 +72,3 @@ class AccountRead(BaseModel):
 class KillSwitchUpdate(BaseModel):
     active: bool
     acknowledgment: str = Field(min_length=3, max_length=200)
-

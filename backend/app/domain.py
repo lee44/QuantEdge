@@ -6,7 +6,6 @@ from decimal import Decimal
 from enum import StrEnum
 from uuid import uuid4
 
-
 MONEY = Decimal("0.01")
 QUANTITY = Decimal("0.000001")
 
@@ -74,4 +73,3 @@ class Account:
     cash: Decimal = Decimal("100000.00")
     starting_equity: Decimal = Decimal("100000.00")
     positions: dict[str, Position] = field(default_factory=dict)
-

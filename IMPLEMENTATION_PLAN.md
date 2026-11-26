@@ -2,7 +2,7 @@
 
 Last updated: 2026-11-26
 
-## Phase 1: safe simulation vertical slice — in progress
+## Phase 1: safe simulation vertical slice — complete except browser/container proof
 
 Dependencies: none outside local Docker services.
 
@@ -16,14 +16,18 @@ Dependencies: none outside local Docker services.
 - [x] Next.js trading dashboard and order ticket (typecheck and production build verified)
 - [x] Docker Compose, database/Redis service definitions, and health checks
 - [ ] Verify complete Docker startup and browser workflow
-- [ ] PostgreSQL persistence, Alembic schema, and secure authentication
+- [x] PostgreSQL-compatible persistence and reversible Alembic schema
+- [x] Secure local authentication, session revocation, CSRF protection, and ownership
 
 Acceptance criteria: a local user can view deterministic quotes/account state, submit or cancel a simulated order through risk validation, observe portfolio changes and receive real-time events. Duplicate requests return the original order. Kill switch blocks new orders.
 
-## Phase 2: persisted core trading — planned
+## Phase 2: persisted core trading — in progress
 
-- SQLAlchemy models and Alembic migrations for users, accounts, orders, executions, positions, risk, and audit logs
-- Secure cookie authentication, session revocation, CSRF protection, and RBAC
+- [x] SQLAlchemy models and Alembic migration for users, sessions, accounts, orders, order events, positions, and audit logs
+- [x] Argon2 passwords, opaque HTTP-only sessions, revocation, CSRF protection, and initial ADMIN role
+- [x] Persistent account, positions, orders, idempotency keys, kill-switch state, and audit events
+- [x] Authenticated WebSocket handshake and user-owned REST resources
+- [ ] Executions, risk profiles, portfolio snapshots, and user administration/RBAC management
 - Redis event bus/cache; durable order event log and restart recovery
 - Alpaca paper adapter verified against the official SDK
 - Watchlists, historical bars, charting, and reconciliation

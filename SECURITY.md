@@ -2,7 +2,7 @@
 
 ## Current posture
 
-This slice is local simulation software. It holds no broker secrets and cannot place paper or live orders. CORS is restricted to configured origins, inputs are schema validated, money uses decimal arithmetic, every order passes risk checks, idempotency suppresses duplicate requests, and bounded event queues prevent a slow WebSocket client from causing unbounded memory growth.
+This local MVP holds no broker secrets and cannot place paper or live orders. Passwords use Argon2, sessions use hashed opaque tokens in HTTP-only SameSite cookies, state changes require a CSRF token, and records are owned by the authenticated user. CORS is restricted to configured origins, inputs are schema validated, money uses decimal arithmetic, every order passes risk checks, idempotency suppresses duplicate requests, and bounded authenticated event queues prevent a slow WebSocket client from causing unbounded memory growth.
 
 ## Trust boundaries
 
@@ -13,7 +13,7 @@ This slice is local simulation software. It holds no broker secrets and cannot p
 
 ## Before any network deployment
 
-Implement secure cookie authentication, CSRF defenses, server-side RBAC, per-user ownership filters, rate limiting, durable audit logs, encrypted credentials, TLS termination, secret rotation, dependency/container scanning, PostgreSQL permissions, Redis authentication/network isolation, and sensitive-log redaction.
+Complete role-management endpoints, rate limiting, encrypted brokerage credentials, TLS termination, secret rotation, dependency/container scanning, hardened PostgreSQL permissions, Redis authentication/network isolation, and sensitive-log redaction. Production configuration already refuses insecure session cookies.
 
 ## Live-trading gate
 

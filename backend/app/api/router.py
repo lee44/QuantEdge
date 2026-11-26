@@ -1,7 +1,9 @@
 from decimal import Decimal
+from typing import cast
 
-from fastapi import APIRouter, Header, HTTPException, Request, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 
+from app.api.auth import csrf_protected, current_user
 from app.api.schemas import (
     AccountRead,
     KillSwitchUpdate,
@@ -12,6 +14,8 @@ from app.api.schemas import (
     QuoteRead,
 )
 from app.domain import MONEY
+from app.services.auth import AuthenticatedUser
+from app.services.trading import TradingService
 
 router = APIRouter()
 
@@ -27,12 +31,16 @@ async def ready() -> dict[str, str]:
 
 
 @router.get("/assets")
-async def assets(request: Request) -> dict[str, list[str]]:
+async def assets(
+    request: Request, _user: AuthenticatedUser = Depends(current_user)
+) -> dict[str, list[str]]:
     return {"symbols": request.app.state.market_data.symbols()}
 
 
 @router.get("/quotes/{symbol}", response_model=QuoteRead)
-async def quote(symbol: str, request: Request) -> object:
+async def quote(
+    symbol: str, request: Request, _user: AuthenticatedUser = Depends(current_user)
+) -> object:
     try:
         return request.app.state.market_data.get_quote(symbol)
     except KeyError as exc:
@@ -40,32 +48,42 @@ async def quote(symbol: str, request: Request) -> object:
 
 
 @router.get("/account", response_model=AccountRead)
-async def account(request: Request) -> AccountRead:
+async def account(request: Request, user: AuthenticatedUser = Depends(current_user)) -> AccountRead:
     service = request.app.state.trading
-    broker_account = service.account()
+    broker_account = service.account(user.id)
     positions = []
     positions_value = Decimal("0")
     for position in broker_account.positions.values():
         price = request.app.state.market_data.get_quote(position.symbol).last
         value = position.market_value(price)
         positions_value += value
-        positions.append(PositionRead(
-            symbol=position.symbol,
-            quantity=position.quantity,
-            average_entry_price=position.average_entry_price,
-            market_price=price,
-            market_value=value,
-            unrealized_pl=((price - position.average_entry_price) * position.quantity).quantize(MONEY),
-        ))
+        positions.append(
+            PositionRead(
+                symbol=position.symbol,
+                quantity=position.quantity,
+                average_entry_price=position.average_entry_price,
+                market_price=price,
+                market_value=value,
+                unrealized_pl=((price - position.average_entry_price) * position.quantity).quantize(
+                    MONEY
+                ),
+            )
+        )
     equity = (broker_account.cash + positions_value).quantize(MONEY)
-    return AccountRead(trading_mode="SIMULATION", cash=broker_account.cash.quantize(MONEY),
-                       equity=equity, buying_power=broker_account.cash.quantize(MONEY),
-                       positions=positions, data_source="SIMULATED")
+    return AccountRead(
+        trading_mode="SIMULATION",
+        cash=broker_account.cash.quantize(MONEY),
+        equity=equity,
+        buying_power=broker_account.cash.quantize(MONEY),
+        positions=positions,
+        data_source="SIMULATED",
+    )
 
 
 @router.get("/orders", response_model=list[OrderRead])
-async def orders(request: Request) -> list[object]:
-    return sorted(request.app.state.trading.orders.values(), key=lambda item: item.created_at, reverse=True)
+async def orders(request: Request, user: AuthenticatedUser = Depends(current_user)) -> list[object]:
+    service = cast(TradingService, request.app.state.trading)
+    return list(service.orders(user.id))
 
 
 @router.post("/orders", response_model=OrderSubmission, status_code=status.HTTP_201_CREATED)
@@ -73,6 +91,8 @@ async def submit_order(
     payload: OrderCreate,
     request: Request,
     idempotency_key: str = Header(min_length=8, max_length=128),
+    user: AuthenticatedUser = Depends(current_user),
+    _csrf: None = Depends(csrf_protected),
 ) -> OrderSubmission:
     try:
         order, decision, duplicate = await request.app.state.trading.submit_order(
@@ -82,20 +102,29 @@ async def submit_order(
             order_type=payload.order_type,
             idempotency_key=idempotency_key,
             limit_price=payload.limit_price,
+            user_id=user.id,
         )
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    return OrderSubmission(order=OrderRead.model_validate(order, from_attributes=True),
-                           risk_approved=decision.approved,
-                           risk_reasons=list(decision.reasons), duplicate=duplicate)
+    return OrderSubmission(
+        order=OrderRead.model_validate(order, from_attributes=True),
+        risk_approved=decision.approved,
+        risk_reasons=list(decision.reasons),
+        duplicate=duplicate,
+    )
 
 
 @router.post("/orders/{order_id}/cancel", response_model=OrderRead)
-async def cancel_order(order_id: str, request: Request) -> object:
+async def cancel_order(
+    order_id: str,
+    request: Request,
+    user: AuthenticatedUser = Depends(current_user),
+    _csrf: None = Depends(csrf_protected),
+) -> object:
     try:
-        return await request.app.state.trading.cancel_order(order_id)
+        return await request.app.state.trading.cancel_order(order_id, user.id)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail="Order not found") from exc
     except ValueError as exc:
@@ -103,8 +132,12 @@ async def cancel_order(order_id: str, request: Request) -> object:
 
 
 @router.put("/risk/kill-switch")
-async def kill_switch(payload: KillSwitchUpdate, request: Request) -> dict[str, object]:
-    request.app.state.risk.kill_switch_active = payload.active
+async def kill_switch(
+    payload: KillSwitchUpdate,
+    request: Request,
+    user: AuthenticatedUser = Depends(current_user),
+    _csrf: None = Depends(csrf_protected),
+) -> dict[str, object]:
+    request.app.state.trading.set_kill_switch(user.id, payload.active)
     await request.app.state.events.publish({"type": "risk.kill_switch", "active": payload.active})
     return {"active": payload.active, "mode": "SIMULATION"}
-

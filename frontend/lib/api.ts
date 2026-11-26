@@ -1,4 +1,9 @@
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000/api/v1";
+const configuredApiUrl = process.env.NEXT_PUBLIC_API_URL;
+const API_URL = configuredApiUrl ?? (
+  typeof window === "undefined"
+    ? "http://localhost:8000/api/v1"
+    : `${window.location.protocol}//${window.location.hostname}:8000/api/v1`
+);
 
 export type Account = {
   trading_mode: string;
@@ -30,18 +35,37 @@ export type Order = {
 };
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const csrf = typeof document === "undefined"
+    ? undefined
+    : document.cookie.split("; ").find((item) => item.startsWith("qe_csrf="))?.split("=")[1];
   const response = await fetch(`${API_URL}${path}`, {
     ...init,
-    headers: { "Content-Type": "application/json", ...init?.headers },
+    credentials: "include",
+    headers: { "Content-Type": "application/json", ...(csrf ? { "X-CSRF-Token": decodeURIComponent(csrf) } : {}), ...init?.headers },
   });
   if (!response.ok) {
     const body = await response.json().catch(() => ({ detail: "Request failed" }));
-    throw new Error(body.detail ?? `Request failed (${response.status})`);
+    const detail = Array.isArray(body.detail)
+      ? body.detail.map((item: { loc?: unknown[]; msg?: string }) => {
+          const field = item.loc?.at(-1);
+          return field ? `${String(field)}: ${item.msg ?? "Invalid value"}` : (item.msg ?? "Invalid value");
+        }).join("; ")
+      : typeof body.detail === "string" ? body.detail : `Request failed (${response.status})`;
+    throw new Error(detail);
   }
+  if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;
 }
 
 export const api = {
+  me: () => request<{ id: string; email: string; role: string }>("/auth/me"),
+  login: (email: string, password: string) => request<{ id: string; email: string; role: string }>("/auth/login", {
+    method: "POST", body: JSON.stringify({ email, password }),
+  }),
+  bootstrap: (email: string, password: string) => request<{ id: string; email: string; role: string }>("/auth/bootstrap", {
+    method: "POST", body: JSON.stringify({ email, password }),
+  }),
+  logout: () => request<void>("/auth/logout", { method: "POST" }),
   account: () => request<Account>("/account"),
   quote: (symbol: string) => request<Quote>(`/quotes/${symbol}`),
   orders: () => request<Order[]>("/orders"),

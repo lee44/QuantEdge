@@ -4,10 +4,15 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Activity, Bell, Bot, ChartCandlestick, CircleDollarSign, LayoutDashboard, Octagon, Search, Settings, ShieldCheck, WalletCards } from "lucide-react";
 import { OrderTicket } from "@/components/order-ticket";
 import { api } from "@/lib/api";
+import { AuthGate } from "@/components/auth-gate";
 
 const money = (value?: string) => value ? Number(value).toLocaleString("en-US", { style: "currency", currency: "USD" }) : "—";
 
 export default function Dashboard() {
+  return <AuthGate><AuthenticatedDashboard /></AuthGate>;
+}
+
+function AuthenticatedDashboard() {
   const client = useQueryClient();
   const account = useQuery({ queryKey: ["account"], queryFn: api.account, refetchInterval: 5_000 });
   const orders = useQuery({ queryKey: ["orders"], queryFn: api.orders, refetchInterval: 5_000 });
@@ -42,7 +47,7 @@ export default function Dashboard() {
             <article><span>Risk utilization</span><strong>{account.data?.positions.length ?? 0} / 10</strong><small>Active positions</small></article>
           </div>
           <div className="dashboard-grid">
-            <section className="panel chart-panel"><div className="panel-heading"><div><span className="eyebrow">PORTFOLIO</span><h2>Equity overview</h2></div><div className="ranges"><button>1D</button><button>1W</button><button className="active">1M</button><button>1Y</button></div></div><div className="chart-placeholder"><div className="grid-lines"/><svg viewBox="0 0 800 220" preserveAspectRatio="none"><path d="M0 190 C80 180 90 150 160 155 S250 110 320 125 S410 80 480 95 S570 40 640 55 S730 15 800 22" /></svg><span>Equity history begins after your first snapshot</span></div></section>
+            <section className="panel chart-panel"><div className="panel-heading"><div><span className="eyebrow">PORTFOLIO</span><h2>Equity overview</h2></div><div className="ranges"><button>1D</button><button>1W</button><button className="active">1M</button><button>1Y</button></div></div><div className="chart-placeholder"><div className="grid-lines" /><svg viewBox="0 0 800 220" preserveAspectRatio="none"><path d="M0 190 C80 180 90 150 160 155 S250 110 320 125 S410 80 480 95 S570 40 640 55 S730 15 800 22" /></svg><span>Equity history begins after your first snapshot</span></div></section>
             <OrderTicket />
             <section className="panel positions" id="portfolio"><div className="panel-heading"><div><span className="eyebrow">HOLDINGS</span><h2>Open positions</h2></div><span>{account.data?.positions.length ?? 0} positions</span></div>{account.data?.positions.length ? <table><thead><tr><th>Symbol</th><th>Quantity</th><th>Avg. entry</th><th>Market value</th><th>P&amp;L</th></tr></thead><tbody>{account.data.positions.map((position) => <tr key={position.symbol}><td><b>{position.symbol}</b></td><td>{position.quantity}</td><td>{money(position.average_entry_price)}</td><td>{money(position.market_value)}</td><td className={Number(position.unrealized_pl) >= 0 ? "positive" : "negative"}>{money(position.unrealized_pl)}</td></tr>)}</tbody></table> : <div className="empty"><WalletCards /><strong>No open positions</strong><span>Submit a simulated buy order to begin.</span></div>}</section>
             <section className="panel activity-panel" id="orders"><div className="panel-heading"><div><span className="eyebrow">EXECUTION</span><h2>Recent orders</h2></div><span>{orders.data?.length ?? 0} total</span></div><div className="order-list">{orders.data?.slice(0, 5).map((order) => <div key={order.id}><span className={`side ${order.side.toLowerCase()}`}>{order.side}</span><b>{order.symbol}</b><span>{order.quantity} shares</span><span className="order-status">{order.status.replaceAll("_", " ")}</span></div>)}{!orders.data?.length && <div className="empty compact"><CircleDollarSign /><strong>No order activity</strong><span>Your simulated orders will appear here.</span></div>}</div></section>

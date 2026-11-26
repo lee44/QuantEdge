@@ -31,4 +31,3 @@ class SimulatedMarketData:
             last=last,
             timestamp=datetime.now(UTC),
         )
-
