@@ -40,12 +40,12 @@ Acceptance criteria: all state survives restart; users are isolated; the paper a
 
 Current verification: watchlists are persisted per user with API coverage, historical bars and market chart sparklines are available from the deterministic market-data service, and paper reconciliation remains broker-status driven. Docker startup, PostgreSQL migration execution, and the full LAN browser workflow remain unverified.
 
-## Phase 3: strategies and automation — planned
+## Phase 3: strategies and automation — foundation implemented
 
-- Tested indicator library and strategy contracts
-- Initial experimental strategies and safe JSON rule evaluator
-- Celery workers, Beat schedules, distributed bot locks and heartbeats
-- Extended portfolio and risk controls
+- [x] Tested indicator library and strategy contracts
+- [x] Initial experimental strategies and safe JSON rule evaluator
+- [x] Worker entrypoints, periodic scheduling, lock leases, and heartbeats
+- [x] Extended risk controls with open-order limits; portfolio state remains persisted through the existing ledger
 
 ## Phase 4: backtesting — planned
 

@@ -1,3 +1,4 @@
+from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 
@@ -5,6 +6,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app, fastapi_app, settings
+from app.domain import Bar
+from app.indicators import atr, ema, rsi, sma
+from app.strategies.rules import evaluate_rule
+from app.strategies.contracts import StrategyContext
+from app.workers.locks import InMemoryBotLock
 
 
 @pytest.fixture(autouse=True)
@@ -181,6 +187,26 @@ def test_limit_order_can_be_canceled(client: TestClient) -> None:
 
 def test_money_is_decimal() -> None:
     assert Decimal("0.1") + Decimal("0.2") == Decimal("0.3")
+
+def test_indicators_are_decimal_safe_and_bounded() -> None:
+    bars = [Bar("AAPL", datetime(2024, 1, index + 1, tzinfo=UTC), Decimal(index), Decimal(index + 2), Decimal(index), Decimal(index + 1), 100) for index in range(1, 30)]
+    assert sma(bars, 5) == Decimal("28")
+    assert ema(bars, 5) is not None
+    assert rsi(bars, 5) == Decimal("100")
+    assert atr(bars, 5) is not None
+
+def test_json_rule_is_allowlisted_and_produces_proposal() -> None:
+    bars = tuple(Bar("AAPL", datetime(2024, 1, index + 1, tzinfo=UTC), Decimal(index), Decimal(index + 2), Decimal(index), Decimal(index + 1), 100) for index in range(1, 30))
+    proposal = evaluate_rule({"action": "BUY", "quantity": "2", "indicator": {"name": "sma", "period": 5}, "operator": "gt", "threshold": "20"}, bars)
+    assert proposal is not None and proposal.quantity == Decimal("2")
+    with pytest.raises(ValueError): evaluate_rule({"action": "BUY", "quantity": "1", "indicator": {"name": "__import__", "period": 5}}, bars)
+
+def test_bot_lock_prevents_duplicate_owner() -> None:
+    lock = InMemoryBotLock()
+    assert lock.acquire("bot:x", "worker-a")
+    assert not lock.acquire("bot:x", "worker-b")
+    assert lock.renew("bot:x", "worker-a")
+    assert lock.release("bot:x", "worker-a")
 
 
 def test_state_survives_application_restart(tmp_path: Path) -> None:

@@ -18,18 +18,22 @@ class RiskService:
         max_order_notional: Decimal,
         max_position_percent: Decimal,
         max_order_quantity: Decimal,
+        max_open_orders: int = 20,
     ) -> None:
         self.max_order_notional = max_order_notional
         self.max_position_percent = max_position_percent
         self.max_order_quantity = max_order_quantity
+        self.max_open_orders = max_open_orders
         self.kill_switch_active = False
 
-    def evaluate(self, order: Order, price: Decimal, account: Account, *, limits: tuple[Decimal, Decimal, Decimal] | None = None) -> RiskDecision:
+    def evaluate(self, order: Order, price: Decimal, account: Account, *, limits: tuple[Decimal, Decimal, Decimal] | None = None, open_order_count: int = 0) -> RiskDecision:
         max_order_notional, max_position_percent, max_order_quantity = limits or (self.max_order_notional, self.max_position_percent, self.max_order_quantity)
         notional = order.quantity * price
         reasons: list[str] = []
         if self.kill_switch_active:
             reasons.append("Global kill switch is active")
+        if open_order_count >= self.max_open_orders:
+            reasons.append("Open order limit has been reached")
         if order.quantity <= 0:
             reasons.append("Quantity must be positive")
         if order.quantity > max_order_quantity:
