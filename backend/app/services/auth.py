@@ -21,6 +21,7 @@ class AuthenticatedUser:
     id: str
     email: str
     role: str
+    is_active: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,7 +48,7 @@ class AuthService:
 
     @staticmethod
     def _user(record: UserRecord) -> AuthenticatedUser:
-        return AuthenticatedUser(record.id, record.email, record.role)
+        return AuthenticatedUser(record.id, record.email, record.role, record.is_active)
 
     def has_users(self) -> bool:
         with self.factory() as session:

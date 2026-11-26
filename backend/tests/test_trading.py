@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from app.main import app, settings
+from app.main import app, fastapi_app, settings
 
 
 @pytest.fixture
@@ -39,6 +39,21 @@ def test_lan_frontend_origin_passes_cors_preflight(tmp_path: Path) -> None:
         )
         assert response.status_code == 200
         assert response.headers["access-control-allow-origin"] == "http://192.168.1.9:3000"
+
+
+def test_unexpected_error_retains_cors_headers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    settings.database_url = f"sqlite:///{(tmp_path / 'cors-error.db').as_posix()}"
+    with TestClient(app, raise_server_exceptions=False) as test_client:
+        def fail_authentication(_token: str | None) -> None:
+            raise RuntimeError("unexpected authentication failure")
+
+        monkeypatch.setattr(fastapi_app.state.auth, "authenticate", fail_authentication)
+        response = test_client.get(
+            "/api/v1/auth/me", headers={"Origin": "http://localhost:3000", "Cookie": "qe_session=stale"}
+        )
+
+        assert response.status_code == 500
+        assert response.headers["access-control-allow-origin"] == "http://localhost:3000"
 
 
 def test_buy_updates_account_and_is_idempotent(client: TestClient) -> None:

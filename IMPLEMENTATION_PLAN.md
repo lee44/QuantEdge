@@ -31,7 +31,7 @@ Acceptance criteria: a local user can view deterministic quotes/account state, s
 - [x] Redis Streams event bus with event IDs, replay, heartbeats, and user-scoped reconnect filtering
 - [x] Quote cache with freshness timestamps and server-side trading role gates
 - [x] Configurable persistent risk profiles and admin user/session management API
-- [ ] Role-management UI
+- [x] Role-management UI
 - [x] Alpaca paper adapter behind a broker interface, paper runtime wiring, broker-order persistence, polling/reconciliation, and fake-client contract coverage
 - [ ] Watchlists, historical bars, charting, and broader reconciliation tooling
 

@@ -35,7 +35,7 @@ export type Order = {
   filled_average_price: string | null;
   rejection_reason: string | null;
 };
-export type User = { id: string; email: string; role: "ADMIN" | "TRADER" | "ANALYST" | "VIEWER" };
+export type User = { id: string; email: string; role: "ADMIN" | "TRADER" | "ANALYST" | "VIEWER"; is_active: boolean };
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const csrf = typeof document === "undefined"
