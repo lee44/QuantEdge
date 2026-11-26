@@ -1,0 +1,75 @@
+from datetime import datetime
+from decimal import Decimal
+
+from pydantic import BaseModel, Field, model_validator
+
+from app.domain import OrderStatus, OrderType, Side
+
+
+class OrderCreate(BaseModel):
+    symbol: str = Field(min_length=1, max_length=10, pattern=r"^[A-Za-z.]+$")
+    side: Side
+    quantity: Decimal = Field(gt=0, decimal_places=6)
+    order_type: OrderType = OrderType.MARKET
+    limit_price: Decimal | None = Field(default=None, gt=0, decimal_places=4)
+
+    @model_validator(mode="after")
+    def validate_limit(self) -> "OrderCreate":
+        if self.order_type is OrderType.LIMIT and self.limit_price is None:
+            raise ValueError("limit_price is required for LIMIT orders")
+        return self
+
+
+class OrderRead(BaseModel):
+    id: str
+    client_order_id: str
+    symbol: str
+    side: Side
+    quantity: Decimal
+    order_type: OrderType
+    limit_price: Decimal | None
+    status: OrderStatus
+    filled_quantity: Decimal
+    filled_average_price: Decimal | None
+    rejection_reason: str | None
+    created_at: datetime
+
+
+class OrderSubmission(BaseModel):
+    order: OrderRead
+    risk_approved: bool
+    risk_reasons: list[str]
+    duplicate: bool
+
+
+class QuoteRead(BaseModel):
+    symbol: str
+    bid: Decimal
+    ask: Decimal
+    last: Decimal
+    timestamp: datetime
+    source: str
+
+
+class PositionRead(BaseModel):
+    symbol: str
+    quantity: Decimal
+    average_entry_price: Decimal
+    market_price: Decimal
+    market_value: Decimal
+    unrealized_pl: Decimal
+
+
+class AccountRead(BaseModel):
+    trading_mode: str
+    cash: Decimal
+    equity: Decimal
+    buying_power: Decimal
+    positions: list[PositionRead]
+    data_source: str
+
+
+class KillSwitchUpdate(BaseModel):
+    active: bool
+    acknowledgment: str = Field(min_length=3, max_length=200)
+
