@@ -1,0 +1,165 @@
+from __future__ import annotations
+
+from sqlalchemy import delete, select
+from sqlalchemy.orm import Session, sessionmaker
+
+from app.domain import Account, Order, OrderStatus, OrderType, Position, Side
+from app.models import (
+    AccountRecord,
+    AuditLogRecord,
+    OrderEventRecord,
+    OrderRecord,
+    PositionRecord,
+)
+
+
+class TradingRepository:
+    def __init__(self, factory: sessionmaker[Session]) -> None:
+        self.factory = factory
+
+    def _account_record(self, session: Session, user_id: str) -> AccountRecord:
+        record = session.scalar(
+            select(AccountRecord).where(
+                AccountRecord.user_id == user_id, AccountRecord.environment == "SIMULATION"
+            )
+        )
+        if record is None:
+            record = AccountRecord(user_id=user_id, environment="SIMULATION")
+            session.add(record)
+            session.flush()
+        return record
+
+    def load_account(self, user_id: str) -> tuple[Account, bool]:
+        with self.factory.begin() as session:
+            record = self._account_record(session, user_id)
+            positions = session.scalars(
+                select(PositionRecord).where(PositionRecord.account_id == record.id)
+            ).all()
+            account = Account(
+                cash=record.cash,
+                starting_equity=record.starting_equity,
+                positions={
+                    item.symbol: Position(item.symbol, item.quantity, item.average_entry_price)
+                    for item in positions
+                },
+            )
+            return account, record.kill_switch_active
+
+    def find_by_idempotency(self, user_id: str, key: str) -> Order | None:
+        with self.factory() as session:
+            account = self._account_record(session, user_id)
+            record = session.scalar(
+                select(OrderRecord).where(
+                    OrderRecord.account_id == account.id, OrderRecord.idempotency_key == key
+                )
+            )
+            return None if record is None else self._to_domain(record)
+
+    def list_orders(self, user_id: str) -> list[Order]:
+        with self.factory() as session:
+            account = self._account_record(session, user_id)
+            records = session.scalars(
+                select(OrderRecord)
+                .where(OrderRecord.account_id == account.id)
+                .order_by(OrderRecord.created_at.desc())
+            ).all()
+            return [self._to_domain(record) for record in records]
+
+    def get_order(self, user_id: str, order_id: str) -> Order | None:
+        with self.factory() as session:
+            account = self._account_record(session, user_id)
+            record = session.scalar(
+                select(OrderRecord).where(
+                    OrderRecord.account_id == account.id, OrderRecord.id == order_id
+                )
+            )
+            return None if record is None else self._to_domain(record)
+
+    def save(self, user_id: str, order: Order, account: Account, event_type: str) -> None:
+        with self.factory.begin() as session:
+            account_record = self._account_record(session, user_id)
+            account_record.cash = account.cash
+            existing = session.get(OrderRecord, order.id)
+            if existing is None:
+                existing = OrderRecord(
+                    id=order.id,
+                    account_id=account_record.id,
+                    client_order_id=order.client_order_id,
+                    idempotency_key=order.idempotency_key,
+                    symbol=order.symbol,
+                    side=order.side.value,
+                    quantity=order.quantity,
+                    order_type=order.order_type.value,
+                    limit_price=order.limit_price,
+                    status=order.status.value,
+                    filled_quantity=order.filled_quantity,
+                    filled_average_price=order.filled_average_price,
+                    rejection_reason=order.rejection_reason,
+                    created_at=order.created_at,
+                    updated_at=order.updated_at,
+                )
+                session.add(existing)
+            else:
+                existing.status = order.status.value
+                existing.filled_quantity = order.filled_quantity
+                existing.filled_average_price = order.filled_average_price
+                existing.rejection_reason = order.rejection_reason
+            session.execute(
+                delete(PositionRecord).where(PositionRecord.account_id == account_record.id)
+            )
+            session.add_all(
+                [
+                    PositionRecord(
+                        account_id=account_record.id,
+                        symbol=position.symbol,
+                        quantity=position.quantity,
+                        average_entry_price=position.average_entry_price,
+                    )
+                    for position in account.positions.values()
+                ]
+            )
+            session.add(
+                OrderEventRecord(
+                    order_id=order.id, status=order.status.value, detail=order.rejection_reason
+                )
+            )
+            session.add(
+                AuditLogRecord(
+                    user_id=user_id,
+                    event_type=event_type,
+                    resource_id=order.id,
+                    detail=order.status.value,
+                )
+            )
+
+    def set_kill_switch(self, user_id: str, active: bool) -> None:
+        with self.factory.begin() as session:
+            account = self._account_record(session, user_id)
+            account.kill_switch_active = active
+            session.add(
+                AuditLogRecord(
+                    user_id=user_id,
+                    event_type="risk.kill_switch",
+                    resource_id=account.id,
+                    detail=str(active).lower(),
+                )
+            )
+
+    @staticmethod
+    def _to_domain(record: OrderRecord) -> Order:
+        return Order(
+            id=record.id,
+            client_order_id=record.client_order_id,
+            idempotency_key=record.idempotency_key,
+            symbol=record.symbol,
+            side=Side(record.side),
+            quantity=record.quantity,
+            order_type=OrderType(record.order_type),
+            limit_price=record.limit_price,
+            status=OrderStatus(record.status),
+            filled_quantity=record.filled_quantity,
+            filled_average_price=record.filled_average_price,
+            rejection_reason=record.rejection_reason,
+            created_at=record.created_at,
+            updated_at=record.updated_at,
+        )

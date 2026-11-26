@@ -1,6 +1,6 @@
 from decimal import Decimal
 
-from app.domain import Account, MONEY, Order, OrderStatus, Position, Side
+from app.domain import MONEY, Account, Order, OrderStatus, Position, Side
 
 
 class SimulatedBroker:
@@ -14,7 +14,9 @@ class SimulatedBroker:
         current = self.account.positions.get(order.symbol)
         if order.side is Side.BUY:
             old_quantity = Decimal("0") if current is None else current.quantity
-            old_cost = Decimal("0") if current is None else current.quantity * current.average_entry_price
+            old_cost = (
+                Decimal("0") if current is None else current.quantity * current.average_entry_price
+            )
             new_quantity = old_quantity + order.quantity
             self.account.positions[order.symbol] = Position(
                 symbol=order.symbol,
@@ -32,4 +34,3 @@ class SimulatedBroker:
         order.filled_average_price = fill_price
         order.status = OrderStatus.FILLED
         return order
-

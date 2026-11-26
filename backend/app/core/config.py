@@ -12,8 +12,17 @@ class Settings(BaseSettings):
     app_env: Literal["development", "test", "staging", "production"] = "development"
     trading_mode: Literal["simulation", "paper", "live"] = "simulation"
     live_trading_enabled: bool = False
-    cors_origins: list[str] | str = ["http://localhost:3000"]
+    cors_origins: list[str] | str = [
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+        "http://192.168.1.9:3000",
+    ]
     log_level: str = "INFO"
+    database_url: str = "sqlite:///./quantedge.db"
+    session_cookie_secure: bool = False
+    session_ttl_hours: int = Field(default=12, gt=0, le=168)
+    bootstrap_admin_email: str | None = None
+    bootstrap_admin_password: str | None = None
     max_order_notional: int = Field(default=25_000, gt=0)
     max_position_percent: int = Field(default=25, gt=0, le=100)
     max_order_quantity: int = Field(default=10_000, gt=0)
@@ -32,9 +41,10 @@ class Settings(BaseSettings):
         if self.app_env == "production" and self.trading_mode == "simulation":
             # Production simulation deployments are valid and useful.
             return
+        if self.app_env == "production" and not self.session_cookie_secure:
+            raise ValueError("Production requires SESSION_COOKIE_SECURE=true")
 
 
 @lru_cache
 def get_settings() -> Settings:
     return Settings()
-

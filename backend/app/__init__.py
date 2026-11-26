@@ -1,2 +1,1 @@
 """QuantEdge backend package."""
-

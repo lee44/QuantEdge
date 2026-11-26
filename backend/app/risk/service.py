@@ -51,4 +51,3 @@ class RiskService:
             if position is None or position.quantity < order.quantity:
                 reasons.append("Short selling is disabled; sell quantity exceeds position")
         return RiskDecision(not reasons, tuple(reasons), notional)
-

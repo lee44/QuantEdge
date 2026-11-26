@@ -1,5 +1,6 @@
 import asyncio
 from collections.abc import AsyncIterator
+from contextlib import suppress
 
 
 class EventHub:
@@ -9,10 +10,8 @@ class EventHub:
     async def publish(self, event: dict[str, object]) -> None:
         for queue in self._subscribers.copy():
             if queue.full():
-                try:
+                with suppress(asyncio.QueueEmpty):
                     queue.get_nowait()
-                except asyncio.QueueEmpty:
-                    pass
             queue.put_nowait(event)
 
     async def subscribe(self) -> AsyncIterator[dict[str, object]]:
@@ -23,4 +22,3 @@ class EventHub:
                 yield await queue.get()
         finally:
             self._subscribers.discard(queue)
-

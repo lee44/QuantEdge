@@ -1,6 +1,6 @@
 # QuantEdge AI
 
-QuantEdge AI is a safety-first, full-stack algorithmic trading workspace. The current implementation is an initial vertical slice that runs entirely in deterministic simulation: quotes, risk validation, order execution, account balances, positions, order history, kill-switch controls, and real-time event delivery work without brokerage credentials or real money.
+QuantEdge AI is a safety-first, full-stack algorithmic trading workspace. The current local MVP runs entirely in deterministic simulation with durable account, order, position, risk, audit, and authentication state. It requires no brokerage credentials or real money.
 
 > This software is experimental. It is not investment advice and is not ready for live trading. Simulated fills do not model liquidity, slippage, gaps, fees, or exchange behavior.
 
@@ -13,11 +13,13 @@ QuantEdge AI is a safety-first, full-stack algorithmic trading workspace. The cu
 - Central risk path with buying power, notional, quantity, concentration, long-only, and kill-switch checks
 - Idempotency-key duplicate suppression
 - Explicit order states, fills, cancellation, order history, and portfolio updates
-- FastAPI OpenAPI API and bounded WebSocket event queues
+- PostgreSQL-compatible SQLAlchemy persistence and reversible Alembic migration
+- Argon2 password hashing, opaque HTTP-only sessions, CSRF protection, and ownership checks
+- FastAPI OpenAPI API and authenticated, bounded WebSocket event queues
 - Liveness/readiness endpoints
 - Backend tests and reproducible Docker definitions
 
-Persistence, authentication, real brokerage integration, Celery automation, backtesting, strategies, screeners, AI/ML, and cloud infrastructure remain later phases. See [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md).
+Real brokerage integration, Redis distribution, Celery automation, backtesting, strategies, screeners, AI/ML, and cloud infrastructure remain later phases. See [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md).
 
 ## Architecture
 
@@ -46,8 +48,11 @@ cd backend
 python -m venv .venv
 .venv\Scripts\Activate.ps1
 python -m pip install -e ".[dev]"
+python -m alembic upgrade head
 python -m uvicorn app.main:app --reload
 ```
+
+For access from another device on your LAN, use `python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload` or run `app/main.py`, which uses the LAN-accessible development bind by default.
 
 Frontend (another terminal):
 
@@ -59,6 +64,10 @@ npm run dev
 
 Open <http://localhost:3000>. API documentation is at <http://localhost:8000/docs>.
 
+When opening the frontend over LAN, leave `NEXT_PUBLIC_API_URL` blank so the browser automatically uses the backend on the same host (for example, `192.168.1.9:8000`). This keeps authentication cookies on the same host. If you set the variable manually, use the LAN backend URL rather than `localhost`.
+
+On first use, choose **Create local owner** on the sign-in screen. The one-time bootstrap endpoint closes after the first administrator is provisioned. Alternatively, set `BOOTSTRAP_ADMIN_EMAIL` and a strong `BOOTSTRAP_ADMIN_PASSWORD` before the first backend start.
+
 Docker:
 
 ```powershell
@@ -66,7 +75,7 @@ Copy-Item .env.example .env
 docker compose up --build
 ```
 
-PostgreSQL and Redis are included for upcoming persistence and distributed-worker phases; the current in-memory simulation slice does not depend on them.
+Docker uses PostgreSQL for durable storage. Redis is included for the upcoming distributed event and worker phase. Docker intentionally has no default administrator password; create the owner from the frontend after startup.
 
 ## Tests and checks
 
@@ -87,13 +96,14 @@ npm audit
 All endpoints are under `/api/v1`:
 
 - `GET /health/live`, `GET /health/ready`
+- `POST /auth/bootstrap`, `POST /auth/login`, `GET /auth/me`, `POST /auth/logout`
 - `GET /assets`, `GET /quotes/{symbol}`
 - `GET /account`
 - `GET /orders`, `POST /orders`, `POST /orders/{id}/cancel`
 - `PUT /risk/kill-switch`
 - `WS /ws`
 
-Order creation requires an `Idempotency-Key` header. API errors use FastAPI's standard structured `detail` response for this first slice.
+Trading resources require an authenticated session. State-changing requests require the session's `X-CSRF-Token`, and order creation additionally requires an `Idempotency-Key` header.
 
 ## Configuration and safety
 

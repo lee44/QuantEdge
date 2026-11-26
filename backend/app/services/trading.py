@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable
 from decimal import Decimal
 
 from app.brokers.simulation import SimulatedBroker
 from app.domain import MONEY, Account, Order, OrderStatus, OrderType, Side
 from app.market_data.simulation import SimulatedMarketData
+from app.repositories.trading import TradingRepository
 from app.risk.service import RiskDecision, RiskService
 
 EventPublisher = Callable[[dict[str, object]], Awaitable[None]]
@@ -17,14 +19,15 @@ class TradingService:
         market_data: SimulatedMarketData,
         broker: SimulatedBroker,
         risk: RiskService,
+        repository: TradingRepository,
         publish: EventPublisher,
     ) -> None:
         self.market_data = market_data
         self.broker = broker
         self.risk = risk
+        self.repository = repository
         self.publish = publish
-        self.orders: dict[str, Order] = {}
-        self.idempotency_index: dict[str, str] = {}
+        self._lock = asyncio.Lock()
 
     async def submit_order(
         self,
@@ -35,40 +38,84 @@ class TradingService:
         order_type: OrderType,
         idempotency_key: str,
         limit_price: Decimal | None = None,
+        user_id: str,
     ) -> tuple[Order, RiskDecision, bool]:
-        existing_id = self.idempotency_index.get(idempotency_key)
-        if existing_id:
-            existing = self.orders[existing_id]
-            if (existing.symbol != symbol.upper().strip() or existing.side is not side
-                    or existing.quantity != quantity or existing.order_type is not order_type
-                    or existing.limit_price != limit_price):
+        async with self._lock:
+            return await self._submit_locked(
+                symbol=symbol,
+                side=side,
+                quantity=quantity,
+                order_type=order_type,
+                idempotency_key=idempotency_key,
+                limit_price=limit_price,
+                user_id=user_id,
+            )
+
+    async def _submit_locked(
+        self,
+        *,
+        symbol: str,
+        side: Side,
+        quantity: Decimal,
+        order_type: OrderType,
+        idempotency_key: str,
+        limit_price: Decimal | None,
+        user_id: str,
+    ) -> tuple[Order, RiskDecision, bool]:
+        existing = self.repository.find_by_idempotency(user_id, idempotency_key)
+        if existing is not None:
+            if (
+                existing.symbol != symbol.upper().strip()
+                or existing.side is not side
+                or existing.quantity != quantity
+                or existing.order_type is not order_type
+                or existing.limit_price != limit_price
+            ):
                 raise ValueError("Idempotency key was already used for a different order")
             approved = existing.status is not OrderStatus.RISK_REJECTED
-            reasons = () if approved or existing.rejection_reason is None else (existing.rejection_reason,)
+            reasons = (
+                ()
+                if approved or existing.rejection_reason is None
+                else (existing.rejection_reason,)
+            )
             return existing, RiskDecision(approved, reasons, self._order_value(existing)), True
         quote = self.market_data.get_quote(symbol)
-        order = Order(symbol=quote.symbol, side=side, quantity=quantity, order_type=order_type,
-                      idempotency_key=idempotency_key, limit_price=limit_price)
-        self.orders[order.id] = order
-        self.idempotency_index[idempotency_key] = order.id
+        order = Order(
+            symbol=quote.symbol,
+            side=side,
+            quantity=quantity,
+            order_type=order_type,
+            idempotency_key=idempotency_key,
+            limit_price=limit_price,
+        )
+        account, kill_switch = self.repository.load_account(user_id)
+        self.broker.account = account
+        self.risk.kill_switch_active = kill_switch
         price = quote.ask if side is Side.BUY else quote.bid
-        decision = self.risk.evaluate(order, price, self.broker.account)
+        decision = self.risk.evaluate(order, price, account)
         if not decision.approved:
             order.status = OrderStatus.RISK_REJECTED
             order.rejection_reason = "; ".join(decision.reasons)
-        elif order_type is OrderType.LIMIT and not self._limit_marketable(order, quote.bid, quote.ask):
+        elif order_type is OrderType.LIMIT and not self._limit_marketable(
+            order, quote.bid, quote.ask
+        ):
             order.status = OrderStatus.ACCEPTED
         else:
             order.status = OrderStatus.APPROVED
             self.broker.execute(order, price)
+        self.repository.save(user_id, order, self.broker.account, "order.updated")
         await self.publish({"type": "order.updated", "order_id": order.id, "status": order.status})
         return order, decision, False
 
-    async def cancel_order(self, order_id: str) -> Order:
-        order = self.orders[order_id]
+    async def cancel_order(self, order_id: str, user_id: str) -> Order:
+        order = self.repository.get_order(user_id, order_id)
+        if order is None:
+            raise KeyError(order_id)
         if order.status is not OrderStatus.ACCEPTED:
             raise ValueError(f"Order in {order.status} state cannot be canceled")
         order.status = OrderStatus.CANCELED
+        account, _ = self.repository.load_account(user_id)
+        self.repository.save(user_id, order, account, "order.canceled")
         await self.publish({"type": "order.updated", "order_id": order.id, "status": order.status})
         return order
 
@@ -80,6 +127,11 @@ class TradingService:
         price = order.filled_average_price or order.limit_price or Decimal("0")
         return (order.quantity * price).quantize(MONEY)
 
-    def account(self) -> Account:
-        return self.broker.account
+    def account(self, user_id: str) -> Account:
+        return self.repository.load_account(user_id)[0]
 
+    def orders(self, user_id: str) -> list[Order]:
+        return self.repository.list_orders(user_id)
+
+    def set_kill_switch(self, user_id: str, active: bool) -> None:
+        self.repository.set_kill_switch(user_id, active)
