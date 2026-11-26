@@ -47,10 +47,12 @@ Current verification: watchlists are persisted per user with API coverage, histo
 - [x] Worker entrypoints, periodic scheduling, lock leases, and heartbeats
 - [x] Extended risk controls with open-order limits; portfolio state remains persisted through the existing ledger
 
-## Phase 4: backtesting — planned
+## Phase 4: backtesting — foundation implemented
 
-- Historical ingestion, bias-aware execution model, metrics, reports, and benchmark comparison
-- Single/multi-symbol and walk-forward runs
+- [x] Historical OHLCV CSV ingestion with UTC and chronology validation
+- [x] Bias-aware execution model with next-bar-open fills, slippage, commission, and no broker access
+- [x] Performance metrics, reports, and benchmark comparison
+- [x] Single-/multi-symbol and walk-forward runs
 
 ## Phase 5: advanced product — planned
 
