@@ -14,6 +14,7 @@ Dependencies: none outside local Docker services.
 - [x] Versioned REST endpoints and WebSocket event stream
 - [x] Initial backend unit/API tests
 - [x] Next.js trading dashboard and order ticket (typecheck and production build verified)
+- [x] Route-based frontend workspaces with shared authenticated navigation for overview, markets, portfolio, orders, strategies, risk, and settings
 - [x] Docker Compose, database/Redis service definitions, and health checks
 - [ ] Verify complete Docker startup and browser workflow
 - [x] PostgreSQL-compatible persistence and reversible Alembic schema

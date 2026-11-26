@@ -1,0 +1,2 @@
+import { AppShell } from "@/components/app-shell";
+export default function BotsPage() { return <AppShell><div className="workspace"><div className="title-row"><div><span className="eyebrow">AUTOMATION</span><h1>Trading bots</h1><p>Automation controls will appear here when the bot persistence workflow is implemented.</p></div></div><section className="panel"><h2>No active bots</h2><p className="settings-intro">Strategies remain proposal-only and cannot invoke brokers directly.</p></section></div></AppShell>; }
