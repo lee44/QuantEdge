@@ -1,1 +1,1 @@
-# QuantEdge-AI
+# QuantEdge
