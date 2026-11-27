@@ -106,3 +106,31 @@ class StrategyDraft(BaseModel):
         if self.fast_period >= self.slow_period:
             raise ValueError("fast_period must be less than slow_period")
         return self
+
+class BotCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    strategy_id: str = Field(default="ema-trend", pattern=r"^ema-trend$")
+    symbol: str = Field(min_length=1, max_length=10, pattern=r"^[A-Za-z.]+$")
+    fast_period: int = Field(default=5, ge=2, le=100)
+    slow_period: int = Field(default=20, ge=3, le=365)
+    quantity: Decimal = Field(default=Decimal("1"), gt=0, decimal_places=6)
+
+    @model_validator(mode="after")
+    def periods_are_ordered(self) -> "BotCreate":
+        if self.fast_period >= self.slow_period:
+            raise ValueError("fast_period must be less than slow_period")
+        return self
+
+class BotRead(BaseModel):
+    id: str
+    name: str
+    strategy_id: str
+    symbol: str
+    parameters: dict[str, object]
+    environment: str
+    status: str
+    last_state: str | None
+    last_error: str | None
+    last_heartbeat_at: datetime | None
+    created_at: datetime
+    updated_at: datetime

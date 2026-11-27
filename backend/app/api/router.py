@@ -17,6 +17,7 @@ from app.api.schemas import (
     QuoteRead,
     WatchlistItem, WatchlistUpdate,
     StrategyDraft,
+    BotCreate, BotRead,
 )
 from app.phase5 import advisory, summarize_symbol
 from pydantic import BaseModel, Field
@@ -31,6 +32,32 @@ from app.services.trading import TradingService
 
 router = APIRouter()
 settings = get_settings()
+
+def _bot_read(record) -> BotRead:
+    import json
+    return BotRead(id=record.id, name=record.name, strategy_id=record.strategy_id, symbol=record.symbol, parameters=json.loads(record.parameters_json), environment=record.environment, status=record.status, last_state=record.last_state, last_error=record.last_error, last_heartbeat_at=record.last_heartbeat_at, created_at=record.created_at, updated_at=record.updated_at)
+
+@router.get("/bots", response_model=list[BotRead])
+async def bots(request: Request, user: AuthenticatedUser = Depends(current_user)) -> list[BotRead]:
+    return [_bot_read(item) for item in request.app.state.trading.repository.list_bots(user.id)]
+
+@router.post("/bots", response_model=BotRead, status_code=status.HTTP_201_CREATED)
+async def create_bot(payload: BotCreate, request: Request, user: AuthenticatedUser = Depends(require_roles("ADMIN", "TRADER")), _csrf: None = Depends(csrf_protected)) -> BotRead:
+    if request.app.state.trading.environment != "SIMULATION":
+        raise HTTPException(status_code=409, detail="Trading bots are currently simulation-only")
+    try:
+        request.app.state.market_data.get_quote(payload.symbol)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    record = request.app.state.trading.repository.create_bot(user.id, payload.name, payload.strategy_id, payload.symbol, {"fast_period": payload.fast_period, "slow_period": payload.slow_period, "quantity": str(payload.quantity)})
+    return _bot_read(record)
+
+@router.post("/bots/{bot_id}/{action}", response_model=BotRead)
+async def change_bot(bot_id: str, action: str, request: Request, user: AuthenticatedUser = Depends(require_roles("ADMIN", "TRADER")), _csrf: None = Depends(csrf_protected)) -> BotRead:
+    if action not in {"start", "stop"}: raise HTTPException(status_code=404, detail="Unknown bot action")
+    record = request.app.state.trading.repository.set_bot_status(user.id, bot_id, "RUNNING" if action == "start" else "STOPPED")
+    if record is None: raise HTTPException(status_code=404, detail="Bot not found")
+    return _bot_read(record)
 
 @router.put("/admin/users/{user_id}/risk-profile")
 async def set_risk_profile(user_id: str, payload: RiskProfileUpdate, request: Request, _admin: AuthenticatedUser = Depends(require_roles("ADMIN")), _csrf: None = Depends(csrf_protected)) -> dict[str, str]:

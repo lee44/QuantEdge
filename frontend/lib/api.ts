@@ -40,6 +40,7 @@ export type Order = {
 };
 export type User = { id: string; email: string; role: "ADMIN" | "TRADER" | "ANALYST" | "VIEWER"; is_active: boolean };
 export type ScreenerRow = { symbol: string; last: string; change_percent: string; short_average: string; long_average: string; trend: string; volume: number };
+export type Bot = { id: string; name: string; strategy_id: string; symbol: string; parameters: { fast_period: number; slow_period: number; quantity: string }; environment: string; status: string; last_state: string | null; last_error: string | null; last_heartbeat_at: string | null; created_at: string; updated_at: string };
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const csrf = typeof document === "undefined"
@@ -98,5 +99,8 @@ export const api = {
   notifications: () => request<Array<{ id: string; type: string; message: string; created_at: string; read: boolean }>>("/notifications"),
   audit: () => request<Array<{ id: string; event_type: string; resource_id: string | null; detail: string | null; created_at: string }>>("/audit"),
   performance: () => request<{ starting_equity: string; current_equity: string; return_percent: string }>("/performance"),
+  bots: () => request<Bot[]>("/bots"),
+  createBot: (payload: object) => request<Bot>("/bots", { method: "POST", body: JSON.stringify(payload) }),
+  changeBot: (id: string, action: "start" | "stop") => request<Bot>(`/bots/${id}/${action}`, { method: "POST" }),
 };
 

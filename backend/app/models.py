@@ -36,6 +36,24 @@ class WatchlistRecord(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class BotRecord(Base):
+    __tablename__ = "trading_bots"
+    __table_args__ = (Index("ix_trading_bots_user_status", "user_id", "status"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(80))
+    strategy_id: Mapped[str] = mapped_column(String(40))
+    symbol: Mapped[str] = mapped_column(String(10))
+    parameters_json: Mapped[str] = mapped_column(Text)
+    environment: Mapped[str] = mapped_column(String(20), default="SIMULATION")
+    status: Mapped[str] = mapped_column(String(20), default="STOPPED")
+    last_state: Mapped[str | None] = mapped_column(String(30))
+    last_error: Mapped[str | None] = mapped_column(Text)
+    last_heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
 class SessionRecord(Base):
     __tablename__ = "sessions"
 
