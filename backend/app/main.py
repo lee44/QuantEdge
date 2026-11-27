@@ -1,8 +1,10 @@
-import sys
 import asyncio
+import sys
 from contextlib import asynccontextmanager
 from decimal import Decimal
 from pathlib import Path
+
+from workers.tasks import evaluate_persisted_bots
 
 # Allow this module to be started directly from VS Code's "Run Python File".
 # When Python executes app/main.py, it puts app/ on sys.path instead of the
@@ -15,12 +17,14 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.auth import router as auth_router
 from app.api.router import router
-from app.brokers.simulation import SimulatedBroker
+from app.api.simulations import router as simulations_router
 from app.brokers.alpaca_paper import AlpacaPaperAdapter
+from app.brokers.simulation import SimulatedBroker
 from app.core.config import get_settings
 from app.database import create_database_engine, create_session_factory, initialize_database
-from app.market_data.simulation import SimulatedMarketData
 from app.market_data.cache import QuoteCache
+from app.market_data.huggingface import HuggingFaceMarketData
+from app.market_data.simulation import SimulatedMarketData
 from app.realtime import EventHub
 from app.repositories.trading import TradingRepository
 from app.risk.service import RiskService
@@ -35,13 +39,16 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
     engine = create_database_engine(settings.database_url)
     initialize_database(engine)
     session_factory = create_session_factory(engine)
-    market_data = SimulatedMarketData()
+    simulated_market_data = SimulatedMarketData()
+    market_data = HuggingFaceMarketData(settings.huggingface_market_data_path, simulated_market_data) if settings.huggingface_market_data_path else simulated_market_data
     risk = RiskService(
         max_order_notional=Decimal(settings.max_order_notional),
         max_position_percent=Decimal(settings.max_position_percent),
         max_order_quantity=Decimal(settings.max_order_quantity),
     )
     app.state.events = events
+    app.state.session_factory = session_factory
+    app.state.settings = settings
     app.state.market_data = market_data
     app.state.quote_cache = QuoteCache(settings.redis_url, settings.quote_max_age_seconds)
     app.state.risk = risk
@@ -52,8 +59,17 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
         broker = AlpacaPaperAdapter(api_key=settings.alpaca_api_key or "", secret_key=settings.alpaca_secret_key or "")
         environment = "PAPER"
     app.state.trading = TradingService(market_data, broker, risk, TradingRepository(session_factory, environment), events.publish, environment=environment)
+
+    async def evaluate_bots_periodically() -> None:
+        while True:
+            await asyncio.sleep(60)
+            if environment == "SIMULATION":
+                await evaluate_persisted_bots(app.state.trading)
+
+    app.state.bot_task = asyncio.create_task(evaluate_bots_periodically())
     if environment == "PAPER":
         app.state.trading.reconcile()
+
         async def poll_paper_orders() -> None:
             while True:
                 await asyncio.sleep(5)
@@ -62,24 +78,22 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
                 except Exception:
                     # Keep polling; an unavailable broker must not mark an order filled.
                     continue
+
         app.state.paper_poll_task = asyncio.create_task(poll_paper_orders())
-    if (
-        settings.bootstrap_admin_email
-        and settings.bootstrap_admin_password
-        and not app.state.auth.has_users()
-    ):
-        app.state.auth.bootstrap_admin(
-            settings.bootstrap_admin_email, settings.bootstrap_admin_password
-        )
+    if settings.bootstrap_admin_email and settings.bootstrap_admin_password and not app.state.auth.has_users():
+        app.state.auth.bootstrap_admin(settings.bootstrap_admin_email, settings.bootstrap_admin_password)
     yield
     if hasattr(app.state, "paper_poll_task"):
         app.state.paper_poll_task.cancel()
+    if hasattr(app.state, "bot_task"):
+        app.state.bot_task.cancel()
     engine.dispose()
 
 
 settings = get_settings()
 fastapi_app = FastAPI(title=settings.app_name, version="0.1.0", lifespan=lifespan)
 fastapi_app.include_router(router, prefix="/api/v1")
+fastapi_app.include_router(simulations_router, prefix="/api/v1")
 fastapi_app.include_router(auth_router, prefix="/api/v1")
 
 # Keep CORS outside FastAPI's error middleware so even an unexpected 500 response

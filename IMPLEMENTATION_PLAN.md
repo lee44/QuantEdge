@@ -54,6 +54,7 @@ Current verification: watchlists are persisted per user with API coverage, histo
 - [x] Bias-aware execution model with next-bar-open fills, slippage, commission, and no broker access
 - [x] Performance metrics, reports, and benchmark comparison
 - [x] Single-/multi-symbol and walk-forward runs
+- [x] Filtered parquet EMA parameter sweeps with held-out test results
 
 ## Phase 5: advanced product — vertical slice implemented
 

@@ -77,6 +77,18 @@ class TradingRepository:
         with self.factory() as session:
             return list(session.scalars(select(BotRecord).where(BotRecord.user_id == user_id).order_by(BotRecord.created_at.desc())).all())
 
+    def list_running_bots(self) -> list[BotRecord]:
+        with self.factory() as session:
+            return list(session.scalars(select(BotRecord).where(BotRecord.status == "RUNNING")).all())
+
+    def update_bot_heartbeat(self, bot_id: str, state: str, error: str | None = None) -> None:
+        with self.factory.begin() as session:
+            record = session.get(BotRecord, bot_id)
+            if record is not None:
+                record.last_state = state
+                record.last_error = error
+                record.last_heartbeat_at = utcnow()
+
     def create_bot(self, user_id: str, name: str, strategy_id: str, symbol: str, parameters: dict[str, object]) -> BotRecord:
         with self.factory.begin() as session:
             record = BotRecord(user_id=user_id, name=name.strip(), strategy_id=strategy_id, symbol=symbol.upper().strip(), parameters_json=json.dumps(parameters, default=str), environment=self.environment, status="STOPPED")

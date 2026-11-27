@@ -11,3 +11,5 @@ email-validator==2.2.0
 redis==5.2.1
 alpaca-py==0.38.0
 celery==5.4.0
+huggingface-hub==0.27.1
+pyarrow==18.1.0

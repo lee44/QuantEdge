@@ -41,6 +41,7 @@ export type Order = {
 export type User = { id: string; email: string; role: "ADMIN" | "TRADER" | "ANALYST" | "VIEWER"; is_active: boolean };
 export type ScreenerRow = { symbol: string; last: string; change_percent: string; short_average: string; long_average: string; trend: string; volume: number };
 export type Bot = { id: string; name: string; strategy_id: string; symbol: string; parameters: { fast_period: number; slow_period: number; quantity: string }; environment: string; status: string; last_state: string | null; last_error: string | null; last_heartbeat_at: string | null; created_at: string; updated_at: string };
+export type SimulationSummary = { id: string; name: string; created_at: string; dataset_path: string; configuration_count: number };
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const csrf = typeof document === "undefined"
@@ -102,5 +103,10 @@ export const api = {
   bots: () => request<Bot[]>("/bots"),
   createBot: (payload: object) => request<Bot>("/bots", { method: "POST", body: JSON.stringify(payload) }),
   changeBot: (id: string, action: "start" | "stop") => request<Bot>(`/bots/${id}/${action}`, { method: "POST" }),
+  simulations: () => request<SimulationSummary[]>("/simulations"),
+  runSimulation: (payload: { name?: string; symbols: string[]; fast_periods: number[]; slow_periods: number[]; start_date?: string; end_date?: string }) => request<{ id: string; name: string; results: Array<{ fast_period: number; slow_period: number; metrics: Record<string, string>; trades: Array<{ side: string; quantity: string; price: string; timestamp: string; reason: string }> }> }>("/simulations/ema", {
+    method: "POST", body: JSON.stringify(payload),
+  }),
+  simulation: (id: string) => request<object>(`/simulations/${id}`),
 };
 

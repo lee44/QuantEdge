@@ -4,108 +4,112 @@ import { CircleDollarSign, Octagon, ShieldCheck } from 'lucide-react'
 import { AppShell } from '@/components/app-shell'
 import { Phase5Activity } from '@/components/phase5-activity'
 import { api } from '@/lib/api'
+import { Button } from '@/components/ui/button'
 const money = (value?: string) => (value ? Number(value).toLocaleString('en-US', { style: 'currency', currency: 'USD' }) : '—')
 export default function OverviewPage() {
-    return (
-        <AppShell>
-            <Overview />
-        </AppShell>
-    )
+  return (
+    <AppShell>
+      <Overview />
+    </AppShell>
+  )
 }
 function Overview() {
-    const client = useQueryClient()
-    const account = useQuery({ queryKey: ['account'], queryFn: api.account, refetchInterval: 5_000 })
-    const orders = useQuery({ queryKey: ['orders'], queryFn: api.orders, refetchInterval: 5_000 })
-    const kill = useMutation({ mutationFn: api.setKillSwitch, onSuccess: () => void client.invalidateQueries() })
-    const pnl = (account.data?.positions ?? []).reduce((sum, position) => sum + Number(position.unrealized_pl), 0)
-    const isPaper = account.data?.trading_mode === 'PAPER'
-    const environmentLabel = isPaper ? 'paper trading' : 'simulation'
-    return (
-        <div className='workspace'>
-            <div className='title-row'>
-                <div>
-                    <span className='eyebrow'>TRADING WORKSPACE</span>
-                    <h1>Good morning, Trader.</h1>
-                    <p>Here is your {environmentLabel} portfolio and execution activity.</p>
-                </div>
-                <button className='kill' onClick={() => kill.mutate(true)} disabled={kill.isPending}>
-                    <Octagon /> Activate kill switch
-                </button>
-            </div>
-            <div className='simulation-banner'>
-                <ShieldCheck />
-                <div>
-                    <strong>{isPaper ? 'Alpaca paper trading environment' : 'Safe simulation environment'}</strong>
-                    <span>{isPaper ? 'Orders use paper credentials and no real funds.' : 'No real funds or brokerage credentials are in use.'}</span>
-                </div>
-                <span className='tag'>{isPaper ? 'PAPER DATA' : 'SIMULATED DATA'}</span>
-            </div>
-            {account.isError && <div className='error'>The API is unavailable. Start the backend and retry.</div>}
-            <div className='metrics'>
-                <article>
-                    <span>Account equity</span>
-                    <strong>{money(account.data?.equity)}</strong>
-                    <small>{isPaper ? 'Paper account balance' : 'Simulated balance'}</small>
-                </article>
-                <article>
-                    <span>Buying power</span>
-                    <strong>{money(account.data?.buying_power)}</strong>
-                    <small>Cash only · no margin</small>
-                </article>
-                <article>
-                    <span>Unrealized P&amp;L</span>
-                    <strong className={pnl >= 0 ? 'positive' : 'negative'}>{money(String(pnl))}</strong>
-                    <small>Open positions</small>
-                </article>
-                <article>
-                    <span>Risk utilization</span>
-                    <strong>{account.data?.positions.length ?? 0} / 10</strong>
-                    <small>Active positions</small>
-                </article>
-            </div>
-            <div className='dashboard-grid'>
-                <section className='panel chart-panel'>
-                    <div className='panel-heading'>
-                        <div>
-                            <span className='eyebrow'>PORTFOLIO</span>
-                            <h2>Equity overview</h2>
-                        </div>
-                    </div>
-                    <div className='chart-placeholder'>
-                        <svg viewBox='0 0 800 220' preserveAspectRatio='none'>
-                            <path d='M0 190 C80 180 90 150 160 155 S250 110 320 125 S410 80 480 95 S570 40 640 55 S730 15 800 22' />
-                        </svg>
-                        <span>Equity history begins after your first snapshot</span>
-                    </div>
-                </section>
-                <section className='panel activity-panel'>
-                    <div className='panel-heading'>
-                        <div>
-                            <span className='eyebrow'>EXECUTION</span>
-                            <h2>Recent orders</h2>
-                        </div>
-                        <span>{orders.data?.length ?? 0} total</span>
-                    </div>
-                    <div className='order-list'>
-                        {orders.data?.slice(0, 5).map((order) => (
-                            <div key={order.id}>
-                                <span className={`side ${order.side.toLowerCase()}`}>{order.side}</span>
-                                <b>{order.symbol}</b>
-                                <span>{order.quantity} shares</span>
-                                <span className='order-status'>{order.status.replaceAll('_', ' ')}</span>
-                            </div>
-                        ))}
-                        {!orders.data?.length && (
-                            <div className='empty compact'>
-                                <CircleDollarSign />
-                                <strong>No order activity</strong>
-                                <span>Your {environmentLabel} orders will appear here.</span>
-                            </div>
-                        )}
-                    </div>
-                </section>
-            </div>
-            <Phase5Activity />
+  const client = useQueryClient()
+  const account = useQuery({ queryKey: ['account'], queryFn: api.account, refetchInterval: 5_000 })
+  const orders = useQuery({ queryKey: ['orders'], queryFn: api.orders, refetchInterval: 5_000 })
+  const kill = useMutation({ mutationFn: api.setKillSwitch, onSuccess: () => void client.invalidateQueries() })
+  const pnl = (account.data?.positions ?? []).reduce((sum, position) => sum + Number(position.unrealized_pl), 0)
+  const isPaper = account.data?.trading_mode === 'PAPER'
+  const environmentLabel = isPaper ? 'paper trading' : 'simulation'
+  return (
+    <div className='mx-auto max-w-[1500px] space-y-[13px] p-4 md:p-[34px]'>
+      <div className='mb-2 flex items-start justify-between gap-4 md:items-end'>
+        <div>
+          <span className='text-xs font-extrabold tracking-[1.8px] text-[#38d6c7]'>TRADING WORKSPACE</span>
+          <h1 className='my-1.5 text-[22px] font-semibold md:text-[28px]'>Good morning, Trader.</h1>
+          <p className='hidden text-[#7f91a5] md:block'>Here is your {environmentLabel} portfolio and execution activity.</p>
         </div>
-    )
+        <Button className='shrink-0' variant='secondary' onClick={() => kill.mutate(true)} disabled={kill.isPending}>
+          <Octagon /> Activate kill switch
+        </Button>
+      </div>
+      <div className='flex items-center gap-3 rounded-[10px] border border-[#38d6c733] bg-[#0b1b1b] px-4 py-3'>
+        <ShieldCheck className='size-5 shrink-0 text-[#38d6c7]' />
+        <div>
+          <strong className='block'>{isPaper ? 'Alpaca paper trading environment' : 'Safe simulation environment'}</strong>
+          <span className='text-xs text-[#7f91a5]'>{isPaper ? 'Orders use paper credentials and no real funds.' : 'No real funds or brokerage credentials are in use.'}</span>
+        </div>
+        <span className='ml-auto hidden text-xs tracking-[1px] text-[#38d6c7] md:inline'>{isPaper ? 'PAPER DATA' : 'SIMULATED DATA'}</span>
+      </div>
+      {account.isError && <div className='rounded-md border border-[#fb718566] bg-[#32151d] p-3 text-[#fecdd3]'>The API is unavailable. Start the backend and retry.</div>}
+      <div className='grid grid-cols-2 gap-[13px]'>
+        <article className='rounded-[10px] border border-[#1d2a38] bg-gradient-to-br from-[#0d141d] to-[#0b1119] p-4 md:p-[18px]'>
+          <span className='block text-xs text-[#7f91a5]'>Account equity</span>
+          <strong className='my-2 block text-lg md:text-2xl'>{money(account.data?.equity)}</strong>
+          <small className='text-xs text-[#7f91a5]'>{isPaper ? 'Paper account balance' : 'Simulated balance'}</small>
+        </article>
+        <article className='rounded-[10px] border border-[#1d2a38] bg-gradient-to-br from-[#0d141d] to-[#0b1119] p-4 md:p-[18px]'>
+          <span className='block text-xs text-[#7f91a5]'>Buying power</span>
+          <strong className='my-2 block text-lg md:text-2xl'>{money(account.data?.buying_power)}</strong>
+          <small className='text-xs text-[#7f91a5]'>Cash only · no margin</small>
+        </article>
+        <article className='rounded-[10px] border border-[#1d2a38] bg-gradient-to-br from-[#0d141d] to-[#0b1119] p-4 md:p-[18px]'>
+          <span className='block text-xs text-[#7f91a5]'>Unrealized P&amp;L</span>
+          <strong className={`my-2 block text-lg md:text-2xl ${pnl >= 0 ? 'text-[#4ade80]' : 'text-[#fb7185]'}`}>{money(String(pnl))}</strong>
+          <small className='text-xs text-[#7f91a5]'>Open positions</small>
+        </article>
+        <article className='rounded-[10px] border border-[#1d2a38] bg-gradient-to-br from-[#0d141d] to-[#0b1119] p-4 md:p-[18px]'>
+          <span className='block text-xs text-[#7f91a5]'>Risk utilization</span>
+          <strong className='my-2 block text-lg md:text-2xl'>{account.data?.positions.length ?? 0} / 10</strong>
+          <small className='text-xs text-[#7f91a5]'>Active positions</small>
+        </article>
+      </div>
+      <div className='grid gap-[13px] lg:grid-cols-[minmax(0,2fr)_minmax(300px,1fr)]'>
+        <section className='min-h-[330px] rounded-[10px] border border-[#1d2a38] bg-gradient-to-br from-[#0d141d] to-[#0b1119] p-4 md:p-5'>
+          <div className='mb-4 flex items-center justify-between'>
+            <div>
+              <span className='text-xs font-extrabold tracking-[1.8px] text-[#38d6c7]'>PORTFOLIO</span>
+              <h2 className='mt-1 text-[15px]'>Equity overview</h2>
+            </div>
+          </div>
+          <div className='relative h-[235px] overflow-hidden bg-[repeating-linear-gradient(0deg,transparent,transparent_45px,#1a273322_46px),repeating-linear-gradient(90deg,transparent,transparent_90px,#1a273322_91px)]'>
+            <svg viewBox='0 0 800 220' preserveAspectRatio='none'>
+              <path
+                className='fill-none stroke-[#38d6c7] [stroke-width:2] [filter:drop-shadow(0_0_7px_#38d6c766)]'
+                d='M0 190 C80 180 90 150 160 155 S250 110 320 125 S410 80 480 95 S570 40 640 55 S730 15 800 22'
+              />
+            </svg>
+            <span className='absolute bottom-2.5 left-3 text-xs text-[#617385]'>Equity history begins after your first snapshot</span>
+          </div>
+        </section>
+        <section className='rounded-[10px] border border-[#1d2a38] bg-gradient-to-br from-[#0d141d] to-[#0b1119] p-4 md:p-5'>
+          <div className='mb-4 flex items-center justify-between'>
+            <div>
+              <span className='text-xs font-extrabold tracking-[1.8px] text-[#38d6c7]'>EXECUTION</span>
+              <h2 className='mt-1 text-[15px]'>Recent orders</h2>
+            </div>
+            <span className='text-xs text-[#7f91a5]'>{orders.data?.length ?? 0} total</span>
+          </div>
+          <div>
+            {orders.data?.slice(0, 5).map((order) => (
+              <div className='grid grid-cols-[55px_70px_1fr_auto] items-center border-b border-[#17222e] py-2.5 text-xs text-[#7f91a5]' key={order.id}>
+                <span className={order.side === 'BUY' ? 'font-black text-xs text-[#4ade80]' : 'font-black text-xs text-[#fb7185]'}>{order.side}</span>
+                <b>{order.symbol}</b>
+                <span>{order.quantity} shares</span>
+                <span className='text-xs text-[#38d6c7]'>{order.status.replaceAll('_', ' ')}</span>
+              </div>
+            ))}
+            {!orders.data?.length && (
+              <div className='flex min-h-[100px] flex-col items-center justify-center gap-1.5 text-[#7f91a5]'>
+                <CircleDollarSign />
+                <strong>No order activity</strong>
+                <span>Your {environmentLabel} orders will appear here.</span>
+              </div>
+            )}
+          </div>
+        </section>
+      </div>
+      <Phase5Activity />
+    </div>
+  )
 }

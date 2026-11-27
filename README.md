@@ -79,6 +79,16 @@ Docker uses PostgreSQL for durable storage. Redis is included for the upcoming d
 
 ## Tests and checks
 
+Historical parameter sweeps:
+
+```powershell
+cd backend
+python scripts/run_ema_sweep.py --file ../market_data/stocks_bars_1m.parquet `
+  --symbols AAPL MSFT --fast 3 5 8 --slow 15 20 30 --top 10
+```
+
+This reads only the selected symbols, uses the final 30% as held-out data, and ranks configurations by held-out Sharpe ratio. It is simulation-only and never connects to a broker. Use walk-forward validation before treating a configuration as a candidate.
+
 ```powershell
 cd backend
 python -m pytest

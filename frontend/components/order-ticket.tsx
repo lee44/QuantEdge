@@ -1,46 +1,84 @@
-"use client";
+'use client'
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
-import { api } from "@/lib/api";
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useState } from 'react'
+import { api } from '@/lib/api'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Card, CardContent, CardHeader } from '@/components/ui/card'
+import { SectionHeading, fieldLabelClass } from '@/components/page-layout'
 
 type OrderTicketProps = {
-  symbol: string;
-  onSymbolChange: (symbol: string) => void;
-};
-
-export function OrderTicket({ symbol, onSymbolChange }: OrderTicketProps) {
-  const client = useQueryClient();
-  const [side, setSide] = useState<"BUY" | "SELL">("BUY");
-  const [quantity, setQuantity] = useState("1");
-  const [message, setMessage] = useState<string | null>(null);
-  const quote = useQuery({ queryKey: ["quote", symbol], queryFn: () => api.quote(symbol), enabled: symbol.length > 0 });
-  const order = useMutation({
-    mutationFn: () => api.submitOrder({ symbol, side, quantity, order_type: "MARKET" }),
-    onSuccess: (result) => {
-      setMessage(result.risk_approved ? `Order ${result.order.status.toLowerCase()}.` : result.risk_reasons.join(" · "));
-      void client.invalidateQueries({ queryKey: ["account"] });
-      void client.invalidateQueries({ queryKey: ["orders"] });
-    },
-    onError: (error: Error) => setMessage(error.message),
-  });
-  const estimate = Number(quantity || 0) * Number(side === "BUY" ? quote.data?.ask : quote.data?.bid);
-
-  return (
-    <section className="panel order-ticket" aria-labelledby="ticket-title">
-      <div className="panel-heading"><div><span className="eyebrow">SIMULATED EXECUTION</span><h2 id="ticket-title">Order ticket</h2></div><span className="status ok">Risk online</span></div>
-      <div className="segmented" role="group" aria-label="Order side">
-        <button className={side === "BUY" ? "active buy" : ""} onClick={() => setSide("BUY")}>Buy</button>
-        <button className={side === "SELL" ? "active sell" : ""} onClick={() => setSide("SELL")}>Sell</button>
-      </div>
-      <label>Symbol<input value={symbol} onChange={(e) => onSymbolChange(e.target.value.toUpperCase())} maxLength={10} /></label>
-      <div className="quote-line"><span>Bid <strong>${quote.data?.bid ?? "—"}</strong></span><span>Ask <strong>${quote.data?.ask ?? "—"}</strong></span></div>
-      <label>Quantity<input type="number" min="0.000001" step="1" value={quantity} onChange={(e) => setQuantity(e.target.value)} /></label>
-      <div className="estimate"><span>Estimated value</span><strong>${Number.isFinite(estimate) ? estimate.toLocaleString(undefined, { maximumFractionDigits: 2 }) : "—"}</strong></div>
-      <button className={`primary ${side.toLowerCase()}`} disabled={order.isPending || !quote.data} onClick={() => order.mutate()}>{order.isPending ? "Validating…" : `Review & ${side.toLowerCase()}`}</button>
-      <p className="fine-print">All orders pass centralized risk controls. Simulated fills do not represent market execution.</p>
-      {message && <div className="notice" role="status">{message}</div>}
-    </section>
-  );
+  symbol: string
+  onSymbolChange: (symbol: string) => void
 }
 
+export function OrderTicket({ symbol, onSymbolChange }: OrderTicketProps) {
+  const client = useQueryClient()
+  const [side, setSide] = useState<'BUY' | 'SELL'>('BUY')
+  const [quantity, setQuantity] = useState('1')
+  const [message, setMessage] = useState<string | null>(null)
+  const quote = useQuery({ queryKey: ['quote', symbol], queryFn: () => api.quote(symbol), enabled: symbol.length > 0 })
+  const order = useMutation({
+    mutationFn: () => api.submitOrder({ symbol, side, quantity, order_type: 'MARKET' }),
+    onSuccess: (result) => {
+      setMessage(result.risk_approved ? `Order ${result.order.status.toLowerCase()}.` : result.risk_reasons.join(' · '))
+      void client.invalidateQueries({ queryKey: ['account'] })
+      void client.invalidateQueries({ queryKey: ['orders'] })
+    },
+    onError: (error: Error) => setMessage(error.message),
+  })
+  const estimate = Number(quantity || 0) * Number(side === 'BUY' ? quote.data?.ask : quote.data?.bid)
+
+  return (
+    <Card className='lg:row-span-2' aria-labelledby='ticket-title'>
+      <CardHeader>
+        <SectionHeading
+          eyebrow='SIMULATED EXECUTION'
+          title='Order ticket'
+          titleId='ticket-title'
+          action={<span className='rounded-full bg-[#16351f] px-2 py-1 text-xs leading-tight text-[#4ade80]'>Risk online</span>}
+        />
+      </CardHeader>
+      <CardContent>
+        <div className='mb-4 grid grid-cols-2 rounded-md bg-[#080d14] p-1' role='group' aria-label='Order side'>
+          <Button variant={side === 'BUY' ? 'secondary' : 'ghost'} size='sm' onClick={() => setSide('BUY')}>
+            Buy
+          </Button>
+          <Button variant={side === 'SELL' ? 'secondary' : 'ghost'} size='sm' onClick={() => setSide('SELL')}>
+            Sell
+          </Button>
+        </div>
+        <label className={fieldLabelClass}>
+          Symbol
+          <Input className='mt-2' value={symbol} onChange={(e) => onSymbolChange(e.target.value.toUpperCase())} maxLength={10} />
+        </label>
+        <div className='flex justify-between text-xs text-[#7f91a5]'>
+          <span>
+            Bid <strong className='ml-1 text-[#e9f0f7]'>${quote.data?.bid ?? '—'}</strong>
+          </span>
+          <span>
+            Ask <strong className='ml-1 text-[#e9f0f7]'>${quote.data?.ask ?? '—'}</strong>
+          </span>
+        </div>
+        <label className={fieldLabelClass}>
+          Quantity
+          <Input className='mt-2' type='number' min='0.000001' step='1' value={quantity} onChange={(e) => setQuantity(e.target.value)} />
+        </label>
+        <div className='mt-4 flex justify-between border-t border-[#1d2a38] pt-3 text-xs text-[#7f91a5]'>
+          <span>Estimated value</span>
+          <strong className='text-[#e9f0f7]'>${Number.isFinite(estimate) ? estimate.toLocaleString(undefined, { maximumFractionDigits: 2 }) : '—'}</strong>
+        </div>
+        <Button className='mt-4 w-full' variant={side === 'BUY' ? 'default' : 'secondary'} disabled={order.isPending || !quote.data} onClick={() => order.mutate()}>
+          {order.isPending ? 'Validating…' : `Review & ${side.toLowerCase()}`}
+        </Button>
+        <p className='mt-3 text-xs leading-5 text-[#647587]'>All orders pass centralized risk controls. Simulated fills do not represent market execution.</p>
+        {message && (
+          <div className='my-2 rounded-md border border-[#38d6c744] bg-[#102421] p-3 text-xs text-[#b9fff7]' role='status'>
+            {message}
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  )
+}

@@ -11,6 +11,13 @@ QuantEdge AI is a safety-first trading platform. Simulation is the default and m
 - `workers`: background-process entrypoints; reuse backend application services.
 - `infrastructure`: deployment and monitoring assets only.
 
+## Frontend UI
+
+- Use shadcn/ui as the frontend component standard. Configuration lives in `frontend/components.json`, and reusable primitives belong in `frontend/components/ui`.
+- Prefer existing shadcn/ui primitives and variants for buttons, dialogs, inputs, selects, tables, tabs, cards, and other common controls instead of page-specific HTML controls or global CSS classes.
+- Add missing components through the shadcn CLI from `frontend`, then adapt their variants to QuantEdge's visual tokens without bypassing their accessibility behavior.
+- Compose feature-specific components from shared primitives; do not duplicate a primitive inside a page.
+
 ## Invariants
 
 - Use `Decimal` for money and quantities; never binary floats in order or ledger logic.
