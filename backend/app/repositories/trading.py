@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -13,6 +14,8 @@ from app.models import (
     ExecutionRecord, PortfolioSnapshotRecord, CashFlowRecord, RiskEventRecord,
     RiskProfileRecord,
     WatchlistRecord,
+    BotRecord,
+    utcnow,
 )
 
 
@@ -69,6 +72,22 @@ class TradingRepository:
     def remove_watchlist(self, user_id: str, symbol: str) -> None:
         with self.factory.begin() as session:
             session.execute(delete(WatchlistRecord).where(WatchlistRecord.user_id == user_id, WatchlistRecord.symbol == symbol.upper().strip()))
+
+    def list_bots(self, user_id: str) -> list[BotRecord]:
+        with self.factory() as session:
+            return list(session.scalars(select(BotRecord).where(BotRecord.user_id == user_id).order_by(BotRecord.created_at.desc())).all())
+
+    def create_bot(self, user_id: str, name: str, strategy_id: str, symbol: str, parameters: dict[str, object]) -> BotRecord:
+        with self.factory.begin() as session:
+            record = BotRecord(user_id=user_id, name=name.strip(), strategy_id=strategy_id, symbol=symbol.upper().strip(), parameters_json=json.dumps(parameters, default=str), environment=self.environment, status="STOPPED")
+            session.add(record); session.flush(); return record
+
+    def set_bot_status(self, user_id: str, bot_id: str, status: str) -> BotRecord | None:
+        with self.factory.begin() as session:
+            record = session.scalar(select(BotRecord).where(BotRecord.user_id == user_id, BotRecord.id == bot_id))
+            if record is None: return None
+            record.status = status; record.last_error = None
+            session.flush(); return record
 
     def set_risk_profile(self, user_id: str, limits: tuple[object, object, object]) -> None:
         with self.factory.begin() as session:
