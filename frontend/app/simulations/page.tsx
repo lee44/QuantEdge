@@ -24,15 +24,58 @@ const strategies = [
 ] as const
 
 type Strategy = (typeof strategies)[number]
+type SimulationSummary = {
+  id: string
+  name: string
+  strategy_id: string
+  created_at: string
+  dataset_path: string
+  configuration_count: number
+}
+
 type SimulationRun = {
   id: string
   name: string
+  strategy_id: string
   results: Array<{
     fast_period: number
     slow_period: number
     metrics: Record<string, string>
     trades: Array<{ side: string; quantity: string; price: string; timestamp: string; reason: string }>
   }>
+}
+
+const strategyLabels: Record<string, string> = { 'ema-trend': 'EMA crossover' }
+
+function InfoLabel({ label, description }: { label: string; description: string }) {
+  return (
+    <span
+      className='cursor-pointer border-b border-dotted border-[#7f91a5] transition-colors hover:border-[#38d6c7] hover:text-[#38d6c7]'
+      title={description}
+      aria-label={`${label}: ${description}`}
+    >
+      {label}
+    </span>
+  )
+}
+
+function formatTradeAxisTimestamp(timestamp: string, startTimestamp: string, endTimestamp: string) {
+  const value = new Date(timestamp)
+  const start = new Date(startTimestamp).getTime()
+  const end = new Date(endTimestamp).getTime()
+  if (Number.isNaN(value.getTime()) || Number.isNaN(start) || Number.isNaN(end)) return timestamp
+
+  const span = Math.abs(end - start)
+  if (span < 24 * 60 * 60 * 1000) {
+    return new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'UTC' }).format(value)
+  }
+  if (span < 180 * 24 * 60 * 60 * 1000) {
+    return new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' }).format(value)
+  }
+  if (span < 2 * 365 * 24 * 60 * 60 * 1000) {
+    return new Intl.DateTimeFormat(undefined, { month: 'short', year: 'numeric', timeZone: 'UTC' }).format(value)
+  }
+  return new Intl.DateTimeFormat(undefined, { year: 'numeric', timeZone: 'UTC' }).format(value)
 }
 
 function SymbolInput({ value, symbols, multiple, onChange }: { value: string; symbols: string[]; multiple: boolean; onChange: (value: string) => void }) {
@@ -182,7 +225,10 @@ export default function SimulationsPage() {
   const [slowPeriods, setSlowPeriods] = useState(['15', '20', '30'])
   const [message, setMessage] = useState('')
   const [simulation, setSimulation] = useState<SimulationRun | null>(null)
+  const [simulationHistory, setSimulationHistory] = useState<SimulationSummary[]>([])
   const [expandedResults, setExpandedResults] = useState<Set<string>>(new Set())
+  const [resultsDialogOpen, setResultsDialogOpen] = useState(false)
+  const [hoveredTrade, setHoveredTrade] = useState<{ key: string; index: number; x: number; y: number } | null>(null)
   const [running, setRunning] = useState(false)
   const [error, setError] = useState('')
   const [restoring, setRestoring] = useState(true)
@@ -191,12 +237,15 @@ export default function SimulationsPage() {
 
   useEffect(() => {
     let active = true
-    async function restoreLatestSimulation() {
+    async function restoreSimulationHistory() {
       try {
         const saved = await api.simulations()
-        if (active && saved.length) {
-          const latest = await api.simulation(saved[0].id)
-          if (active) setSimulation(latest as SimulationRun)
+        if (active) {
+          setSimulationHistory(saved)
+          if (saved.length) {
+            const latest = await api.simulation(saved[0].id)
+            if (active) setSimulation(latest as SimulationRun)
+          }
         }
       } catch {
         // Saved results are optional; the page remains usable for a new run.
@@ -204,7 +253,7 @@ export default function SimulationsPage() {
         if (active) setRestoring(false)
       }
     }
-    void restoreLatestSimulation()
+    void restoreSimulationHistory()
     return () => {
       active = false
     }
@@ -247,6 +296,31 @@ export default function SimulationsPage() {
     })
   }
 
+  async function selectSimulation(simulationId: string) {
+    setError('')
+    try {
+      setSimulation((await api.simulation(simulationId)) as SimulationRun)
+      setExpandedResults(new Set())
+      setResultsDialogOpen(true)
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to load simulation')
+    }
+  }
+
+  async function deleteSimulation(simulationId: string, simulationName: string) {
+    if (!window.confirm(`Delete simulation "${simulationName}"? This cannot be undone.`)) return
+    try {
+      await api.deleteSimulation(simulationId)
+      setSimulationHistory((current) => current.filter((item) => item.id !== simulationId))
+      if (simulation?.id === simulationId) {
+        setSimulation(null)
+        setResultsDialogOpen(false)
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to delete simulation')
+    }
+  }
+
   async function runSimulation() {
     if (!draftStrategy) return
     setRunning(true)
@@ -254,7 +328,10 @@ export default function SimulationsPage() {
     try {
       const result = await api.runSimulation({
         ...(simulationName.trim() ? { name: simulationName.trim() } : {}),
-        symbols: symbols.split(/[\s,]+/).filter(Boolean).slice(0, allowsMultipleSymbols ? 10 : 1),
+        symbols: symbols
+          .split(/[\s,]+/)
+          .filter(Boolean)
+          .slice(0, allowsMultipleSymbols ? 10 : 1),
         fast_periods: fastPeriods.map(Number),
         slow_periods: slowPeriods.map(Number),
         ...(startDate ? { start_date: startDate } : {}),
@@ -262,6 +339,17 @@ export default function SimulationsPage() {
       })
       setStrategy(draftStrategy)
       setSimulation(result)
+      setSimulationHistory((current) => [
+        {
+          id: result.id,
+          name: result.name,
+          strategy_id: result.strategy_id,
+          created_at: new Date().toISOString(),
+          dataset_path: '',
+          configuration_count: result.results.length,
+        },
+        ...current.filter((item) => item.id !== result.id),
+      ])
       setSimulationName(result.name)
       setMessage(`Completed ${result.results.length} held-out configurations for ${symbols}.`)
       setOpen(false)
@@ -310,6 +398,11 @@ export default function SimulationsPage() {
               <CardContent>
                 {strategy ? (
                   <>
+                    {dateRangeWarning && (
+                      <div className='mb-4 rounded-md border border-[#d7a84b66] bg-[#2a2112] p-3 text-xs leading-5 text-[#f2d28c]'>
+                        Large or unbounded date ranges can take a while because the full historical range will be processed.
+                      </div>
+                    )}
                     <label className={fieldLabelClass}>
                       Symbols
                       <SymbolInput value={symbols} symbols={availableSymbols} multiple={allowsMultipleSymbols} onChange={setSymbols} />
@@ -332,11 +425,6 @@ export default function SimulationsPage() {
                         setSlowPeriods(slow)
                       }}
                     />
-                    {dateRangeWarning && (
-                      <div className='rounded-md border border-[#d7a84b66] bg-[#2a2112] p-3 text-xs leading-5 text-[#f2d28c]'>
-                        Large or unbounded date ranges can take a while because the full historical range will be processed.
-                      </div>
-                    )}
                     <Button className='w-full' disabled={running} onClick={runSimulation}>
                       <Play /> {running ? 'Running simulation…' : 'Run simulation'}
                     </Button>
@@ -358,31 +446,82 @@ export default function SimulationsPage() {
           )}
           <Card>
             <CardHeader>
-              <SectionHeading eyebrow='PERFORMANCE COMPARISON' title={simulation ? simulation.name : 'No experiments yet'} />
+              <SectionHeading eyebrow='SIMULATION HISTORY' title='All experiments' />
             </CardHeader>
             <CardContent>
               {restoring ? (
-                <div className='text-xs text-[#7f91a5]'>Restoring the latest simulation…</div>
-              ) : simulation ? (
+                <div className='text-xs text-[#7f91a5]'>Loading simulation history…</div>
+              ) : simulationHistory.length ? (
+                <div className='space-y-2'>
+                  {simulationHistory.map((item) => {
+                    const selected = simulation?.id === item.id
+                    return (
+                      <div
+                        key={item.id}
+                        className={`flex items-center justify-between gap-3 rounded-md border p-3 text-xs ${selected ? 'border-[#38d6c788] bg-[#102421]' : 'border-[#1d2a38] bg-[#0b131d]'}`}
+                      >
+                        <span className='min-w-0'>
+                          <strong className='block truncate text-white mb-1'>{item.name}</strong>
+                          <span className='text-[#7f91a5]'>
+                            {new Date(item.created_at).toLocaleString()} · {item.configuration_count} configurations
+                            <span className='mt-1 block text-[#38d6c7]'>{strategyLabels[item.strategy_id] ?? item.strategy_id}</span>
+                          </span>
+                        </span>
+                        <div className='flex shrink-0 items-center gap-1'>
+                          <Button type='button' variant={selected ? 'secondary' : 'ghost'} size='sm' onClick={() => void selectSimulation(item.id)}>
+                            View results
+                          </Button>
+                          <Button
+                            type='button'
+                            variant='ghost'
+                            size='icon'
+                            className='size-8 text-[#f2a6a6] hover:text-[#ffb5b5]'
+                            aria-label={`Delete ${item.name}`}
+                            title='Delete simulation'
+                            onClick={() => void deleteSimulation(item.id, item.name)}
+                          >
+                            <Trash2 />
+                          </Button>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              ) : (
+                <div className='text-xs text-[#7f91a5]'>No simulations yet. Run an experiment to create your history.</div>
+              )}
+            </CardContent>
+          </Card>
+          <Dialog open={resultsDialogOpen} onOpenChange={setResultsDialogOpen}>
+            <DialogContent className='max-w-4xl'>
+              <DialogHeader>
+                <DialogTitle>{simulation ? simulation.name : 'Simulation results'}</DialogTitle>
+                <DialogDescription>
+                  {simulation ? (strategyLabels[simulation.strategy_id] ?? simulation.strategy_id) : 'Simulation'} · Performance comparison and generated buy / sell activity.
+                </DialogDescription>
+              </DialogHeader>
+              {simulation ? (
                 <div className='space-y-3'>
                   {simulation.results.map((item) => {
                     const resultKey = `${item.fast_period}-${item.slow_period}`
                     const expanded = expandedResults.has(resultKey)
+                    const tradePrices = item.trades.map((trade) => Number(trade.price))
+                    const minTradePrice = Math.min(...tradePrices)
+                    const maxTradePrice = Math.max(...tradePrices)
+                    const tradePriceRange = Math.max(maxTradePrice - minTradePrice, 1)
+                    const tradeAxisTicks =
+                      item.trades.length > 1
+                        ? Array.from({ length: Math.min(item.trades.length, 6) }, (_, tickIndex) => {
+                            const index = Math.round((tickIndex / (Math.min(item.trades.length, 6) - 1)) * (item.trades.length - 1))
+                            return {
+                              index,
+                              label: formatTradeAxisTimestamp(item.trades[index].timestamp, item.trades[0].timestamp, item.trades[item.trades.length - 1].timestamp),
+                            }
+                          })
+                        : []
+                    const hoveredTradeData = hoveredTrade?.key === resultKey ? item.trades[hoveredTrade.index] : null
                     return (
-                      <div
-                        key={resultKey}
-                        role='button'
-                        tabIndex={0}
-                        aria-expanded={expanded}
-                        onClick={() => toggleResult(resultKey)}
-                        onKeyDown={(event) => {
-                          if (event.key === 'Enter' || event.key === ' ') {
-                            event.preventDefault()
-                            toggleResult(resultKey)
-                          }
-                        }}
-                        className='cursor-pointer rounded-md border border-[#1d2a38] bg-[#0b131d] p-3 text-xs transition-colors hover:border-[#38d6c766] focus:outline-none focus:ring-1 focus:ring-[#38d6c7]'
-                      >
+                      <div key={resultKey} className='rounded-md border border-[#1d2a38] bg-[#0b131d] p-3 text-xs'>
                         <div className='flex items-center justify-between gap-3'>
                           <span>
                             <strong className='text-white'>
@@ -412,35 +551,156 @@ export default function SimulationsPage() {
                           <>
                             <div className='mt-3 grid grid-cols-2 gap-2 text-[#b9c8d5] sm:grid-cols-3'>
                               <span>
-                                Total return <strong className='ml-1 text-white'>{(Number(item.metrics.total_return) * 100).toFixed(2)}%</strong>
+                                <InfoLabel label='Total return' description='The overall percentage gain or loss across the simulation period.' />{' '}
+                                <strong className='ml-1 rounded bg-[#162733] px-1.5 py-0.5 text-white'>{(Number(item.metrics.total_return) * 100).toFixed(2)}%</strong>
                               </span>
                               <span>
-                                Annualized <strong className='ml-1 text-white'>{(Number(item.metrics.annualized_return) * 100).toFixed(2)}%</strong>
+                                <InfoLabel label='Annualized' description='The return expressed as an equivalent yearly rate.' />{' '}
+                                <strong className='ml-1 rounded bg-[#162733] px-1.5 py-0.5 text-white'>{(Number(item.metrics.annualized_return) * 100).toFixed(2)}%</strong>
                               </span>
                               <span>
-                                Max drawdown <strong className='ml-1 text-white'>{(Number(item.metrics.max_drawdown) * 100).toFixed(2)}%</strong>
+                                <InfoLabel label='Max drawdown' description='The largest peak-to-trough decline during the simulation.' />{' '}
+                                <strong className='ml-1 rounded bg-[#162733] px-1.5 py-0.5 text-white'>{(Number(item.metrics.max_drawdown) * 100).toFixed(2)}%</strong>
                               </span>
                               <span>
-                                Win rate <strong className='ml-1 text-white'>{(Number(item.metrics.win_rate) * 100).toFixed(2)}%</strong>
+                                <InfoLabel label='Win rate' description='The percentage of completed trades that were profitable.' />{' '}
+                                <strong className='ml-1 rounded bg-[#162733] px-1.5 py-0.5 text-white'>{(Number(item.metrics.win_rate) * 100).toFixed(2)}%</strong>
                               </span>
                               <span>
-                                Trades <strong className='ml-1 text-white'>{item.metrics.trade_count}</strong>
+                                <InfoLabel label='Trades' description='The total number of completed trades generated by this configuration.' />{' '}
+                                <strong className='ml-1 rounded bg-[#162733] px-1.5 py-0.5 text-white'>{item.metrics.trade_count}</strong>
                               </span>
                             </div>
                             <div className='mt-3 border-t border-[#1d2a38] pt-3'>
-                              <div className='mb-2 font-semibold text-[#b9c8d5]'>Buy / sell activity</div>
+                              <div className='mb-2 font-semibold text-[#b9c8d5]'>
+                                <InfoLabel label='Buy / sell activity' description='The simulated orders and fills generated by this configuration.' />
+                              </div>
                               {item.trades.length ? (
-                                <div className='space-y-1'>
-                                  {item.trades.map((trade, index) => (
-                                    <div key={`${trade.timestamp}-${index}`} className='flex flex-wrap gap-x-3 gap-y-1 text-[#7f91a5]'>
-                                      <strong className={trade.side === 'BUY' ? 'text-[#38d6c7]' : 'text-[#f2a6a6]'}>{trade.side}</strong>
-                                      <span>
-                                        {trade.quantity} @ {trade.price}
+                                <div className='space-y-4'>
+                                  <div className='rounded-md border border-[#1d2a38] bg-[#081019] p-3'>
+                                    <div className='mb-3 flex items-center justify-between text-[11px] text-[#7f91a5]'>
+                                      <span>Execution price by trade</span>
+                                      <span className='flex gap-3'>
+                                        <span className='text-[#38d6c7]'>■ Buy</span>
+                                        <span className='text-[#f2a6a6]'>■ Sell</span>
                                       </span>
-                                      <span>{trade.timestamp}</span>
-                                      <span>{trade.reason}</span>
                                     </div>
-                                  ))}
+                                    <div className='relative pt-6'>
+                                      {hoveredTradeData && (
+                                        <div
+                                          className='pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-full rounded border border-[#294052] bg-[#162733] px-2 py-1 text-[10px] shadow-lg'
+                                          style={{ left: `${Math.min(Math.max(hoveredTrade.x, 12), 88)}%`, top: `${(hoveredTrade.y / 100) * 192}px` }}
+                                        >
+                                          <div
+                                            className={hoveredTradeData.side === 'BUY' ? 'text-[#38d6c7]' : 'text-[#f2a6a6]'}
+                                          >{`${hoveredTradeData.side} ${hoveredTradeData.quantity} @ ${hoveredTradeData.price}`}</div>
+                                          <div className='text-[#9bb0c0]'>{hoveredTradeData.timestamp}</div>
+                                        </div>
+                                      )}
+                                      <svg
+                                        viewBox='0 0 600 180'
+                                        className='h-64 w-full overflow-visible'
+                                        role='img'
+                                        aria-label='Execution price chart'
+                                        onMouseMove={(event) => {
+                                          const svg = event.currentTarget
+                                          const transform = svg.getScreenCTM()
+                                          if (!transform) return
+                                          const point = svg.createSVGPoint()
+                                          point.x = event.clientX
+                                          point.y = event.clientY
+                                          const svgPoint = point.matrixTransform(transform.inverse())
+                                          const x = svgPoint.x
+                                          const y = svgPoint.y
+                                          let nearestIndex = -1
+                                          let nearestDistance = 64
+                                          item.trades.forEach((trade, index) => {
+                                            const pointX = item.trades.length === 1 ? 300 : (index / (item.trades.length - 1)) * 600
+                                            const pointY = 140 - ((Number(trade.price) - minTradePrice) / tradePriceRange) * 120
+                                            const distance = Math.hypot(x - pointX, y - pointY)
+                                            if (distance < nearestDistance) {
+                                              nearestIndex = index
+                                              nearestDistance = distance
+                                            }
+                                          })
+                                          setHoveredTrade(nearestIndex >= 0 ? { key: resultKey, index: nearestIndex, x: (x / 600) * 100, y: (y / 150) * 100 } : null)
+                                        }}
+                                        onMouseLeave={() => setHoveredTrade(null)}
+                                      >
+                                        <line x1='0' y1='140' x2='600' y2='140' stroke='#294052' />
+                                        <line x1='0' y1='75' x2='600' y2='75' stroke='#1d2a38' strokeDasharray='4 4' />
+                                        <polyline
+                                          fill='none'
+                                          stroke='#38d6c7'
+                                          strokeWidth='3'
+                                          strokeLinecap='round'
+                                          strokeLinejoin='round'
+                                          points={item.trades
+                                            .map(
+                                              (trade, index) =>
+                                                `${item.trades.length === 1 ? 300 : (index / (item.trades.length - 1)) * 600},${140 - ((Number(trade.price) - minTradePrice) / tradePriceRange) * 120}`,
+                                            )
+                                            .join(' ')}
+                                        />
+                                        {item.trades.map((trade, index) => {
+                                          const x = item.trades.length === 1 ? 300 : (index / (item.trades.length - 1)) * 600
+                                          const y = 140 - ((Number(trade.price) - minTradePrice) / tradePriceRange) * 120
+                                          const isHovered = hoveredTrade?.key === resultKey && hoveredTrade.index === index
+                                          return (
+                                            <g key={`${trade.timestamp}-${index}`}>
+                                              <circle
+                                                cx={x}
+                                                cy={y}
+                                                r={isHovered ? 6 : 4}
+                                                fill={trade.side === 'BUY' ? '#38d6c7' : '#f2a6a6'}
+                                                stroke='#081019'
+                                                strokeWidth='2'
+                                              />
+                                            </g>
+                                          )
+                                        })}
+                                        {tradeAxisTicks.map(({ index, label }) => {
+                                          const x = (index / (item.trades.length - 1)) * 600
+                                          return (
+                                            <text
+                                              key={`${index}-${label}`}
+                                              x={x}
+                                              y='173'
+                                              textAnchor={index === 0 ? 'start' : index === item.trades.length - 1 ? 'end' : 'middle'}
+                                              fill='#647587'
+                                              fontSize='10'
+                                            >
+                                              {label}
+                                            </text>
+                                          )
+                                        })}
+                                      </svg>
+                                    </div>
+                                  </div>
+                                  <div className='overflow-x-auto rounded-md border border-[#1d2a38]'>
+                                    <table className='w-full min-w-[620px] text-left text-[11px]'>
+                                      <thead className='border-b border-[#1d2a38] bg-[#101c28] text-[#7f91a5]'>
+                                        <tr>
+                                          <th className='px-3 py-2 font-medium'>Side</th>
+                                          <th className='px-3 py-2 font-medium'>Quantity</th>
+                                          <th className='px-3 py-2 font-medium'>Price</th>
+                                          <th className='px-3 py-2 font-medium'>Timestamp</th>
+                                          <th className='px-3 py-2 font-medium'>Reason</th>
+                                        </tr>
+                                      </thead>
+                                      <tbody>
+                                        {item.trades.map((trade, index) => (
+                                          <tr key={`${trade.timestamp}-${index}`} className='border-b border-[#1d2a38] last:border-0'>
+                                            <td className={`px-3 py-2 font-semibold ${trade.side === 'BUY' ? 'text-[#38d6c7]' : 'text-[#f2a6a6]'}`}>{trade.side}</td>
+                                            <td className='px-3 py-2 text-[#b9c8d5]'>{trade.quantity}</td>
+                                            <td className='px-3 py-2 text-[#b9c8d5]'>{trade.price}</td>
+                                            <td className='px-3 py-2 text-[#7f91a5]'>{trade.timestamp}</td>
+                                            <td className='px-3 py-2 text-[#7f91a5]'>{trade.reason}</td>
+                                          </tr>
+                                        ))}
+                                      </tbody>
+                                    </table>
+                                  </div>
                                 </div>
                               ) : (
                                 <span className='text-[#7f91a5]'>No trades were generated.</span>
@@ -458,8 +718,8 @@ export default function SimulationsPage() {
                   <span className='text-xs'>Compare returns, drawdown, Sharpe ratio, win rate, and equity curves.</span>
                 </div>
               )}
-            </CardContent>
-          </Card>
+            </DialogContent>
+          </Dialog>
         </div>
 
         <Dialog open={open} onOpenChange={setOpen}>
@@ -487,13 +747,23 @@ export default function SimulationsPage() {
               <div className='space-y-4'>
                 <div className='rounded-md border border-[#1d2a38] bg-[#0b131d] p-3'>
                   <span className='text-xs font-extrabold tracking-[1.4px] text-[#38d6c7]'>STRATEGY</span>
-                  <strong className='mt-1 block text-sm'>{draftStrategy?.[1]}</strong>
-                  <span className='mt-1 block text-xs text-[#7f91a5]'>{draftStrategy?.[2]}</span>
+                  <div className='mt-1 flex items-center gap-1.5'>
+                    <strong className='text-sm'>{draftStrategy?.[1]}</strong>
+                    <button
+                      type='button'
+                      className='text-[#7f91a5] transition-colors hover:text-[#38d6c7] focus:outline-none focus:ring-1 focus:ring-[#38d6c7]'
+                      title={`${draftStrategy?.[2]} The simulation tests every short-term and long-term period combination. Smaller periods are more responsive; larger periods provide a steadier trend reference.`}
+                      aria-label={`About ${draftStrategy?.[1]}`}
+                    >
+                      <Info className='size-3.5' />
+                    </button>
+                  </div>
                 </div>
-                <div className='rounded-md border border-[#1d2a38] bg-[#0b131d] p-3 text-xs leading-5 text-[#9bb0c0]'>
-                  The simulation tests every short-term and long-term period combination. Smaller periods are more responsive; larger periods provide a steadier trend
-                  reference.
-                </div>
+                {dateRangeWarning && (
+                  <div className='rounded-md border border-[#d7a84b66] bg-[#2a2112] p-3 text-xs leading-5 text-[#f2d28c]'>
+                    Large or unbounded date ranges can take a while because the full historical range will be processed.
+                  </div>
+                )}
                 <label className={fieldLabelClass}>
                   Simulation name
                   <Input
@@ -525,11 +795,6 @@ export default function SimulationsPage() {
                     setSlowPeriods(slow)
                   }}
                 />
-                {dateRangeWarning && (
-                  <div className='rounded-md border border-[#d7a84b66] bg-[#2a2112] p-3 text-xs leading-5 text-[#f2d28c]'>
-                    Large or unbounded date ranges can take a while because the full historical range will be processed.
-                  </div>
-                )}
                 <div className='flex justify-between gap-2 pt-2'>
                   <Button variant='ghost' onClick={() => setStep(1)}>
                     <ArrowLeft /> Back
