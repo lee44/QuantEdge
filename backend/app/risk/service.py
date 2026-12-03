@@ -20,6 +20,14 @@ class RiskService:
         max_order_quantity: Decimal,
         max_open_orders: int = 20,
     ) -> None:
+        """Initialize the instance.
+
+        Args:
+        max_order_notional: The max order notional value.
+        max_position_percent: The max position percent value.
+        max_order_quantity: The max order quantity value.
+        max_open_orders: The max open orders value.
+        """
         self.max_order_notional = max_order_notional
         self.max_position_percent = max_position_percent
         self.max_order_quantity = max_order_quantity

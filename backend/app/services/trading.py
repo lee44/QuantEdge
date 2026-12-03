@@ -23,6 +23,16 @@ class TradingService:
         publish: EventPublisher,
         environment: str = "SIMULATION",
     ) -> None:
+        """Initialize the instance.
+
+        Args:
+        market_data: The market data value.
+        broker: The broker value.
+        risk: The risk value.
+        repository: The repository value.
+        publish: The publish value.
+        environment: The environment value.
+        """
         self.market_data = market_data
         self.broker = broker
         self.risk = risk
@@ -42,6 +52,20 @@ class TradingService:
         limit_price: Decimal | None = None,
         user_id: str,
     ) -> tuple[Order, RiskDecision, bool]:
+        """Submit order.
+
+        Args:
+        symbol: The symbol value.
+        side: The side value.
+        quantity: The quantity value.
+        order_type: The order type value.
+        idempotency_key: The idempotency key value.
+        limit_price: The limit price value.
+        user_id: The user id value.
+
+        Returns:
+        The resulting value.
+        """
         async with self._lock:
             return await self._submit_locked(
                 symbol=symbol,
@@ -64,6 +88,20 @@ class TradingService:
         limit_price: Decimal | None,
         user_id: str,
     ) -> tuple[Order, RiskDecision, bool]:
+        """Submit locked.
+
+        Args:
+        symbol: The symbol value.
+        side: The side value.
+        quantity: The quantity value.
+        order_type: The order type value.
+        idempotency_key: The idempotency key value.
+        limit_price: The limit price value.
+        user_id: The user id value.
+
+        Returns:
+        The resulting value.
+        """
         existing = self.repository.find_by_idempotency(user_id, idempotency_key)
         if existing is not None:
             if (

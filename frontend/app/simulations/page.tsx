@@ -327,6 +327,7 @@ export default function SimulationsPage() {
     setError('')
     try {
       const result = await api.runSimulation({
+        strategy_id: draftStrategy[0],
         ...(simulationName.trim() ? { name: simulationName.trim() } : {}),
         symbols: symbols
           .split(/[\s,]+/)
@@ -589,7 +590,7 @@ export default function SimulationsPage() {
                                       {hoveredTradeData && (
                                         <div
                                           className='pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-full rounded border border-[#294052] bg-[#162733] px-2 py-1 text-[10px] shadow-lg'
-                                          style={{ left: `${Math.min(Math.max(hoveredTrade.x, 12), 88)}%`, top: `${(hoveredTrade.y / 100) * 192}px` }}
+                                          style={{ left: `${Math.min(Math.max(hoveredTrade?.x ?? 12, 12), 88)}%`, top: `${((hoveredTrade?.y ?? 0) / 100) * 192}px` }}
                                         >
                                           <div
                                             className={hoveredTradeData.side === 'BUY' ? 'text-[#38d6c7]' : 'text-[#f2a6a6]'}

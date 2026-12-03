@@ -36,6 +36,7 @@ QuantEdge AI is a safety-first trading platform. Simulation is the default and m
 3. Run `ruff check backend`, `mypy backend/app`, and `pytest backend/tests` for backend changes.
 4. Run frontend lint, typecheck, and tests for frontend changes.
 5. Never claim runtime, browser, Docker, or integration validation unless that exact boundary was tested.
+6. For every new or modified function, add a concise Google-style docstring. Document every parameter under `Args:` and document the return value under `Returns:` or yielded value under `Yields:` when applicable. Add inline comments only for non-obvious behavior, ownership, lifecycle, safety constraints, or design rationale; avoid comments that merely restate the code.
 
 ## Security
 

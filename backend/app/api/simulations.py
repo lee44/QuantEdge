@@ -18,6 +18,7 @@ from app.services.auth import AuthenticatedUser
 router = APIRouter(prefix="/simulations")
 
 class SimulationRequest(BaseModel):
+    strategy_id: str = Field(min_length=1, max_length=40)
     name: str | None = Field(default=None, max_length=120)
     symbols: list[str] = Field(min_length=1, max_length=10)
     fast_periods: list[int] = Field(min_length=1, max_length=20)
@@ -72,11 +73,11 @@ async def run_simulation(payload: SimulationRequest, request: Request, user: Aut
     result_json = [serialize(item) for item in held_out]
     simulation_name = payload.name.strip() if payload.name and payload.name.strip() else f"EMA study {secrets.token_hex(3).upper()}"
     with request.app.state.session_factory.begin() as session:
-        record = SimulationExperimentRecord(user_id=user.id, name=simulation_name, strategy_id="ema-trend", symbols_json=json.dumps(payload_json), parameters_json=json.dumps([serialize_parameters(item) for item in parameters]), results_json=json.dumps(result_json), dataset_path=str(settings.huggingface_market_data_path))
+        record = SimulationExperimentRecord(user_id=user.id, name=simulation_name, strategy_id=payload.strategy_id, symbols_json=json.dumps(payload_json), parameters_json=json.dumps([serialize_parameters(item) for item in parameters]), results_json=json.dumps(result_json), dataset_path=str(settings.huggingface_market_data_path))
         session.add(record)
         session.flush()
         experiment_id = record.id
-    return {"id": experiment_id, "name": simulation_name, "strategy_id": "ema-trend", **payload_json, "results": result_json}
+    return {"id": experiment_id, "name": simulation_name, "strategy_id": payload.strategy_id, **payload_json, "results": result_json}
 
 @router.get("")
 async def list_simulations(request: Request, user: AuthenticatedUser = Depends(current_user)) -> list[dict[str, object]]:
@@ -91,7 +92,7 @@ async def get_simulation(experiment_id: str, request: Request, user: Authenticat
         if row is None: raise HTTPException(status_code=404, detail="Simulation not found")
         return {"id": row.id, "name": row.name, "strategy_id": row.strategy_id, "created_at": row.created_at, "dataset_path": row.dataset_path, "configuration": json.loads(row.symbols_json), "parameters": json.loads(row.parameters_json), "results": json.loads(row.results_json)}
 
-@router.delete("/{experiment_id}", status_code=204)
+@router.delete("/{experiment_id}", status_code=204, response_model=None)
 async def delete_simulation(experiment_id: str, request: Request, user: AuthenticatedUser = Depends(current_user)) -> None:
     with request.app.state.session_factory.begin() as session:
         row = session.scalar(select(SimulationExperimentRecord).where(SimulationExperimentRecord.id == experiment_id, SimulationExperimentRecord.user_id == user.id))

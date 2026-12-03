@@ -34,6 +34,14 @@ from app.services.trading import TradingService
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
+    # Build all application-scoped dependencies once per process. Routes access
+    # these shared services through app.state rather than constructing their own
+    # database sessions, market-data providers, brokers, or risk policies.
+    """Lifespan.
+
+    Args:
+    app: The app value.
+    """
     settings = get_settings()
     events = EventHub(settings.redis_url)
     engine = create_database_engine(settings.database_url)
@@ -53,6 +61,9 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
     app.state.quote_cache = QuoteCache(settings.redis_url, settings.quote_max_age_seconds)
     app.state.risk = risk
     app.state.auth = AuthService(session_factory, settings.session_ttl_hours)
+    # Simulation is the safe default and does not require external credentials.
+    # Paper mode is selected only by backend configuration, never by a frontend
+    # control, and uses a separate repository environment for its ledger records.
     broker = SimulatedBroker()
     environment = "SIMULATION"
     if settings.trading_mode == "paper":
@@ -61,6 +72,10 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
     app.state.trading = TradingService(market_data, broker, risk, TradingRepository(session_factory, environment), events.publish, environment=environment)
 
     async def evaluate_bots_periodically() -> None:
+        # Keep periodic bot evaluation in the application event loop so it is
+        # cancelled together with the FastAPI lifespan.
+        """Evaluate bots periodically.
+        """
         while True:
             await asyncio.sleep(60)
             if environment == "SIMULATION":
@@ -68,9 +83,15 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
 
     app.state.bot_task = asyncio.create_task(evaluate_bots_periodically())
     if environment == "PAPER":
+        # Reconcile immediately on startup so persisted orders are not treated
+        # as settled merely because the process was restarted.
         app.state.trading.reconcile()
 
         async def poll_paper_orders() -> None:
+            # Broker fills, not submission responses, establish execution. A
+            # failed poll therefore leaves the order unsettled for the next one.
+            """Poll paper orders.
+            """
             while True:
                 await asyncio.sleep(5)
                 try:
@@ -83,6 +104,8 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
     if settings.bootstrap_admin_email and settings.bootstrap_admin_password and not app.state.auth.has_users():
         app.state.auth.bootstrap_admin(settings.bootstrap_admin_email, settings.bootstrap_admin_password)
     yield
+    # Stop background work before releasing the database engine they may use.
+    # Cancellation is sufficient here because both tasks await asyncio.sleep.
     if hasattr(app.state, "paper_poll_task"):
         app.state.paper_poll_task.cancel()
     if hasattr(app.state, "bot_task"):

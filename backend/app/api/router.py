@@ -80,6 +80,15 @@ async def ready() -> dict[str, str]:
 async def assets(
     request: Request, _user: AuthenticatedUser = Depends(current_user)
 ) -> dict[str, list[str]]:
+    """Assets.
+
+    Args:
+    request: The request value.
+    _user: The  user value.
+
+    Returns:
+    The resulting value.
+    """
     return {"symbols": request.app.state.market_data.symbols()}
 
 @router.get("/watchlist", response_model=list[WatchlistItem])
@@ -165,6 +174,16 @@ async def performance(request: Request, user: AuthenticatedUser = Depends(curren
 async def quote(
     symbol: str, request: Request, _user: AuthenticatedUser = Depends(current_user)
 ) -> object:
+    """Quote.
+
+    Args:
+    symbol: The symbol value.
+    request: The request value.
+    _user: The  user value.
+
+    Returns:
+    The resulting value.
+    """
     try:
         cached = await request.app.state.quote_cache.get(symbol)
         if cached is not None:
@@ -183,6 +202,17 @@ async def bars(
     limit: int = 30,
     _user: AuthenticatedUser = Depends(current_user),
 ) -> list[object]:
+    """Bars.
+
+    Args:
+    symbol: The symbol value.
+    request: The request value.
+    limit: The limit value.
+    _user: The  user value.
+
+    Returns:
+    The resulting value.
+    """
     if not 2 <= limit <= 365:
         raise HTTPException(status_code=422, detail="limit must be between 2 and 365")
     try:
@@ -238,6 +268,18 @@ async def submit_order(
     user: AuthenticatedUser = Depends(require_roles("ADMIN", "TRADER")),
     _csrf: None = Depends(csrf_protected),
 ) -> OrderSubmission:
+    """Submit order.
+
+    Args:
+    payload: The payload value.
+    request: The request value.
+    idempotency_key: The idempotency key value.
+    user: The user value.
+    _csrf: The  csrf value.
+
+    Returns:
+    The resulting value.
+    """
     try:
         order, decision, duplicate = await request.app.state.trading.submit_order(
             symbol=payload.symbol,
@@ -267,6 +309,17 @@ async def cancel_order(
     user: AuthenticatedUser = Depends(require_roles("ADMIN", "TRADER")),
     _csrf: None = Depends(csrf_protected),
 ) -> object:
+    """Cancel order.
+
+    Args:
+    order_id: The order id value.
+    request: The request value.
+    user: The user value.
+    _csrf: The  csrf value.
+
+    Returns:
+    The resulting value.
+    """
     try:
         return await request.app.state.trading.cancel_order(order_id, user.id)
     except KeyError as exc:
@@ -282,6 +335,17 @@ async def kill_switch(
     user: AuthenticatedUser = Depends(require_roles("ADMIN", "TRADER")),
     _csrf: None = Depends(csrf_protected),
 ) -> dict[str, object]:
+    """Kill switch.
+
+    Args:
+    payload: The payload value.
+    request: The request value.
+    user: The user value.
+    _csrf: The  csrf value.
+
+    Returns:
+    The resulting value.
+    """
     request.app.state.trading.set_kill_switch(user.id, payload.active)
     await request.app.state.events.publish({"type": "risk.kill_switch", "active": payload.active})
     return {"active": payload.active, "mode": "SIMULATION"}

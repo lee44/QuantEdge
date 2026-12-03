@@ -104,7 +104,7 @@ export const api = {
   createBot: (payload: object) => request<Bot>("/bots", { method: "POST", body: JSON.stringify(payload) }),
   changeBot: (id: string, action: "start" | "stop") => request<Bot>(`/bots/${id}/${action}`, { method: "POST" }),
   simulations: () => request<SimulationSummary[]>("/simulations"),
-  runSimulation: (payload: { name?: string; symbols: string[]; fast_periods: number[]; slow_periods: number[]; start_date?: string; end_date?: string }) => request<{ id: string; name: string; strategy_id: string; results: Array<{ fast_period: number; slow_period: number; metrics: Record<string, string>; trades: Array<{ side: string; quantity: string; price: string; timestamp: string; reason: string }> }> }>("/simulations/ema", {
+  runSimulation: (payload: { strategy_id: string; name?: string; symbols: string[]; fast_periods: number[]; slow_periods: number[]; start_date?: string; end_date?: string }) => request<{ id: string; name: string; strategy_id: string; results: Array<{ fast_period: number; slow_period: number; metrics: Record<string, string>; trades: Array<{ side: string; quantity: string; price: string; timestamp: string; reason: string }> }> }>("/simulations/ema", {
     method: "POST", body: JSON.stringify(payload),
   }),
   simulation: (id: string) => request<object>(`/simulations/${id}`),

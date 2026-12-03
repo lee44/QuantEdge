@@ -4,13 +4,7 @@ from fastapi import APIRouter, Cookie, Depends, Header, HTTPException, Request, 
 from pydantic import BaseModel, EmailStr, Field
 
 from app.core.config import get_settings
-from app.services.auth import (
-    CSRF_COOKIE,
-    SESSION_COOKIE,
-    AuthenticatedUser,
-    AuthenticationError,
-    AuthService,
-)
+from app.services.auth import CSRF_COOKIE, SESSION_COOKIE, AuthenticatedUser, AuthenticationError, AuthService
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -30,8 +24,10 @@ class UserRead(BaseModel):
     role: str
     is_active: bool
 
+
 class UserCreate(Credentials):
     role: str = Field(pattern="^(ADMIN|TRADER|ANALYST|VIEWER)$")
+
 
 class UserUpdate(BaseModel):
     role: str | None = Field(default=None, pattern="^(ADMIN|TRADER|ANALYST|VIEWER)$")
@@ -42,19 +38,39 @@ def current_user(
     request: Request,
     session_token: str | None = Cookie(default=None, alias=SESSION_COOKIE),
 ) -> AuthenticatedUser:
+    """Current user.
+
+    Args:
+    request: The request value.
+    session_token: The session token value.
+
+    Returns:
+    The resulting value.
+    """
     user = auth_service(request).authenticate(session_token)
     if user is None:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required"
-        )
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required")
     return user
 
 
 def require_roles(*roles: str):
     def dependency(user: AuthenticatedUser = Depends(current_user)) -> AuthenticatedUser:
+        """Require roles.
+        Args:
+            *roles: The roles value.
+        """
+        """Dependency.
+
+                Args:
+                    user: The user value.
+
+                Returns:
+                    The resulting value.
+                """
         if user.role not in roles:
             raise HTTPException(status_code=403, detail="Insufficient role")
         return user
+
     return dependency
 
 
@@ -63,6 +79,13 @@ def csrf_protected(
     session_token: str | None = Cookie(default=None, alias=SESSION_COOKIE),
     csrf_token: str | None = Header(default=None, alias="X-CSRF-Token"),
 ) -> None:
+    """Csrf protected.
+
+    Args:
+    request: The request value.
+    session_token: The session token value.
+    csrf_token: The csrf token value.
+    """
     if not auth_service(request).validate_csrf(session_token, csrf_token):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid CSRF token")
 
@@ -113,24 +136,29 @@ async def me(user: AuthenticatedUser = Depends(current_user)) -> AuthenticatedUs
 async def users(request: Request, _user: AuthenticatedUser = Depends(require_roles("ADMIN"))) -> list[AuthenticatedUser]:
     return request.app.state.auth.list_users()
 
+
 @router.post("/users", response_model=UserRead, status_code=201)
 async def create_user(payload: UserCreate, request: Request, _admin: AuthenticatedUser = Depends(require_roles("ADMIN")), _csrf: None = Depends(csrf_protected)) -> AuthenticatedUser:
-    try: return request.app.state.auth.create_user(str(payload.email), payload.password, payload.role)
-    except AuthenticationError as exc: raise HTTPException(status_code=409, detail=str(exc)) from exc
+    try:
+        return request.app.state.auth.create_user(str(payload.email), payload.password, payload.role)
+    except AuthenticationError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
 
 @router.patch("/users/{user_id}", response_model=UserRead)
 async def update_user(user_id: str, payload: UserUpdate, request: Request, _admin: AuthenticatedUser = Depends(require_roles("ADMIN")), _csrf: None = Depends(csrf_protected)) -> AuthenticatedUser:
-    try: return request.app.state.auth.update_user(user_id, role=payload.role, active=payload.active)
-    except AuthenticationError as exc: raise HTTPException(status_code=404, detail=str(exc)) from exc
+    try:
+        return request.app.state.auth.update_user(user_id, role=payload.role, active=payload.active)
+    except AuthenticationError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
 
 @router.post("/users/{user_id}/revoke-sessions", status_code=204)
 async def revoke_sessions(user_id: str, request: Request, _admin: AuthenticatedUser = Depends(require_roles("ADMIN")), _csrf: None = Depends(csrf_protected)) -> None:
     request.app.state.auth.revoke_sessions(user_id)
 
 
-@router.post(
-    "/logout", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(csrf_protected)]
-)
+@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(csrf_protected)])
 async def logout(
     request: Request,
     response: Response,
