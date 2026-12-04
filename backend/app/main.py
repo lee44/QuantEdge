@@ -12,9 +12,6 @@ from workers.tasks import evaluate_persisted_bots
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
-from fastapi.middleware.cors import CORSMiddleware
-
 from app.api.auth import router as auth_router
 from app.api.router import router
 from app.api.simulations import router as simulations_router
@@ -30,6 +27,8 @@ from app.repositories.trading import TradingRepository
 from app.risk.service import RiskService
 from app.services.auth import AuthService
 from app.services.trading import TradingService
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
 
 
 @asynccontextmanager
@@ -37,11 +36,7 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
     # Build all application-scoped dependencies once per process. Routes access
     # these shared services through app.state rather than constructing their own
     # database sessions, market-data providers, brokers, or risk policies.
-    """Lifespan.
 
-    Args:
-    app: The app value.
-    """
     settings = get_settings()
     events = EventHub(settings.redis_url)
     engine = create_database_engine(settings.database_url)
@@ -74,8 +69,7 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
     async def evaluate_bots_periodically() -> None:
         # Keep periodic bot evaluation in the application event loop so it is
         # cancelled together with the FastAPI lifespan.
-        """Evaluate bots periodically.
-        """
+        """Evaluate bots periodically."""
         while True:
             await asyncio.sleep(60)
             if environment == "SIMULATION":
@@ -90,8 +84,7 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
         async def poll_paper_orders() -> None:
             # Broker fills, not submission responses, establish execution. A
             # failed poll therefore leaves the order unsettled for the next one.
-            """Poll paper orders.
-            """
+            """Poll paper orders."""
             while True:
                 await asyncio.sleep(5)
                 try:

@@ -1,45 +1,50 @@
+import json
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import cast
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
-
 from app.api.auth import csrf_protected, current_user, require_roles
+from app.api.schemas import AccountRead, BarRead, BotCreate, BotRead, KillSwitchUpdate, OrderCreate, OrderRead, OrderSubmission, PositionRead, QuoteRead, StrategyDraft, WatchlistItem, WatchlistUpdate
 from app.core.config import get_settings
-from app.api.schemas import (
-    AccountRead,
-    BarRead,
-    KillSwitchUpdate,
-    OrderCreate,
-    OrderRead,
-    OrderSubmission,
-    PositionRead,
-    QuoteRead,
-    WatchlistItem, WatchlistUpdate,
-    StrategyDraft,
-    BotCreate, BotRead,
-)
+from app.domain import MONEY
 from app.phase5 import advisory, summarize_symbol
+from app.services.auth import AuthenticatedUser
+from app.services.trading import TradingService
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from pydantic import BaseModel, Field
+
 
 class RiskProfileUpdate(BaseModel):
     max_order_notional: Decimal = Field(gt=0)
     max_position_percent: Decimal = Field(gt=0, le=100)
     max_order_quantity: Decimal = Field(gt=0)
-from app.domain import MONEY
-from app.services.auth import AuthenticatedUser
-from app.services.trading import TradingService
+
 
 router = APIRouter()
 settings = get_settings()
 
+
 def _bot_read(record) -> BotRead:
-    import json
-    return BotRead(id=record.id, name=record.name, strategy_id=record.strategy_id, symbol=record.symbol, parameters=json.loads(record.parameters_json), environment=record.environment, status=record.status, last_state=record.last_state, last_error=record.last_error, last_heartbeat_at=record.last_heartbeat_at, created_at=record.created_at, updated_at=record.updated_at)
+    return BotRead(
+        id=record.id,
+        name=record.name,
+        strategy_id=record.strategy_id,
+        symbol=record.symbol,
+        parameters=json.loads(record.parameters_json),
+        environment=record.environment,
+        status=record.status,
+        last_state=record.last_state,
+        last_error=record.last_error,
+        last_heartbeat_at=record.last_heartbeat_at,
+        created_at=record.created_at,
+        updated_at=record.updated_at,
+    )
+
 
 @router.get("/bots", response_model=list[BotRead])
 async def bots(request: Request, user: AuthenticatedUser = Depends(current_user)) -> list[BotRead]:
     return [_bot_read(item) for item in request.app.state.trading.repository.list_bots(user.id)]
+
 
 @router.post("/bots", response_model=BotRead, status_code=status.HTTP_201_CREATED)
 async def create_bot(payload: BotCreate, request: Request, user: AuthenticatedUser = Depends(require_roles("ADMIN", "TRADER")), _csrf: None = Depends(csrf_protected)) -> BotRead:
@@ -49,18 +54,26 @@ async def create_bot(payload: BotCreate, request: Request, user: AuthenticatedUs
         request.app.state.market_data.get_quote(payload.symbol)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    record = request.app.state.trading.repository.create_bot(user.id, payload.name, payload.strategy_id, payload.symbol, {"fast_period": payload.fast_period, "slow_period": payload.slow_period, "quantity": str(payload.quantity)})
+    record = request.app.state.trading.repository.create_bot(
+        user.id, payload.name, payload.strategy_id, payload.symbol, {"fast_period": payload.fast_period, "slow_period": payload.slow_period, "quantity": str(payload.quantity)}
+    )
     return _bot_read(record)
+
 
 @router.post("/bots/{bot_id}/{action}", response_model=BotRead)
 async def change_bot(bot_id: str, action: str, request: Request, user: AuthenticatedUser = Depends(require_roles("ADMIN", "TRADER")), _csrf: None = Depends(csrf_protected)) -> BotRead:
-    if action not in {"start", "stop"}: raise HTTPException(status_code=404, detail="Unknown bot action")
+    if action not in {"start", "stop"}:
+        raise HTTPException(status_code=404, detail="Unknown bot action")
     record = request.app.state.trading.repository.set_bot_status(user.id, bot_id, "RUNNING" if action == "start" else "STOPPED")
-    if record is None: raise HTTPException(status_code=404, detail="Bot not found")
+    if record is None:
+        raise HTTPException(status_code=404, detail="Bot not found")
     return _bot_read(record)
 
+
 @router.put("/admin/users/{user_id}/risk-profile")
-async def set_risk_profile(user_id: str, payload: RiskProfileUpdate, request: Request, _admin: AuthenticatedUser = Depends(require_roles("ADMIN")), _csrf: None = Depends(csrf_protected)) -> dict[str, str]:
+async def set_risk_profile(
+    user_id: str, payload: RiskProfileUpdate, request: Request, _admin: AuthenticatedUser = Depends(require_roles("ADMIN")), _csrf: None = Depends(csrf_protected)
+) -> dict[str, str]:
     request.app.state.trading.repository.set_risk_profile(user_id, (payload.max_order_notional, payload.max_position_percent, payload.max_order_quantity))
     return {"status": "updated", "user_id": user_id}
 
@@ -77,9 +90,7 @@ async def ready() -> dict[str, str]:
 
 
 @router.get("/assets")
-async def assets(
-    request: Request, _user: AuthenticatedUser = Depends(current_user)
-) -> dict[str, list[str]]:
+async def assets(request: Request, _user: AuthenticatedUser = Depends(current_user)) -> dict[str, list[str]]:
     """Assets.
 
     Args:
@@ -91,9 +102,11 @@ async def assets(
     """
     return {"symbols": request.app.state.market_data.symbols()}
 
+
 @router.get("/watchlist", response_model=list[WatchlistItem])
 async def watchlist(request: Request, user: AuthenticatedUser = Depends(current_user)) -> list[object]:
     return request.app.state.trading.repository.list_watchlist(user.id)
+
 
 @router.post("/watchlist", response_model=WatchlistItem, status_code=status.HTTP_201_CREATED)
 async def add_watchlist(payload: WatchlistUpdate, request: Request, user: AuthenticatedUser = Depends(current_user), _csrf: None = Depends(csrf_protected)) -> object:
@@ -104,6 +117,7 @@ async def add_watchlist(payload: WatchlistUpdate, request: Request, user: Authen
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+
 
 @router.delete("/watchlist/{symbol}", status_code=status.HTTP_204_NO_CONTENT)
 async def remove_watchlist(symbol: str, request: Request, user: AuthenticatedUser = Depends(current_user), _csrf: None = Depends(csrf_protected)) -> None:
@@ -144,7 +158,17 @@ async def advisory_analysis(symbol: str, request: Request, _user: AuthenticatedU
 @router.get("/news")
 async def news(request: Request, _user: AuthenticatedUser = Depends(current_user)) -> list[dict[str, object]]:
     """Deterministic local news feed; no external provider or credentials in simulation."""
-    return [{"id": f"sim-{symbol.lower()}", "symbol": symbol, "title": f"{symbol} simulated market brief", "summary": "Synthetic research context for the local simulation environment.", "source": "QuantEdge Simulation", "published_at": request.app.state.market_data.get_quote(symbol).timestamp} for symbol in request.app.state.market_data.symbols()]
+    return [
+        {
+            "id": f"sim-{symbol.lower()}",
+            "symbol": symbol,
+            "title": f"{symbol} simulated market brief",
+            "summary": "Synthetic research context for the local simulation environment.",
+            "source": "QuantEdge Simulation",
+            "published_at": request.app.state.market_data.get_quote(symbol).timestamp,
+        }
+        for symbol in request.app.state.market_data.symbols()
+    ]
 
 
 @router.get("/notifications")
@@ -167,13 +191,16 @@ async def performance(request: Request, user: AuthenticatedUser = Depends(curren
     account = request.app.state.trading.account(user.id)
     starting = account.starting_equity
     current = account.cash + sum((position.market_value(request.app.state.market_data.get_quote(position.symbol).last) for position in account.positions.values()), Decimal("0"))
-    return {"starting_equity": starting, "current_equity": current.quantize(MONEY), "return_percent": ((current - starting) / starting * Decimal("100")).quantize(Decimal("0.01")) if starting else Decimal("0"), "snapshots": [{"created_at": item.created_at, "equity": item.equity} for item in snapshots]}
+    return {
+        "starting_equity": starting,
+        "current_equity": current.quantize(MONEY),
+        "return_percent": ((current - starting) / starting * Decimal("100")).quantize(Decimal("0.01")) if starting else Decimal("0"),
+        "snapshots": [{"created_at": item.created_at, "equity": item.equity} for item in snapshots],
+    }
 
 
 @router.get("/quotes/{symbol}", response_model=QuoteRead)
-async def quote(
-    symbol: str, request: Request, _user: AuthenticatedUser = Depends(current_user)
-) -> object:
+async def quote(symbol: str, request: Request, _user: AuthenticatedUser = Depends(current_user)) -> object:
     """Quote.
 
     Args:
@@ -238,9 +265,7 @@ async def account(request: Request, user: AuthenticatedUser = Depends(current_us
                 average_entry_price=position.average_entry_price,
                 market_price=price,
                 market_value=value,
-                unrealized_pl=((price - position.average_entry_price) * position.quantity).quantize(
-                    MONEY
-                ),
+                unrealized_pl=((price - position.average_entry_price) * position.quantity).quantize(MONEY),
             )
         )
     equity = (broker_account.cash + positions_value).quantize(MONEY)

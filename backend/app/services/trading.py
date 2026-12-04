@@ -104,20 +104,10 @@ class TradingService:
         """
         existing = self.repository.find_by_idempotency(user_id, idempotency_key)
         if existing is not None:
-            if (
-                existing.symbol != symbol.upper().strip()
-                or existing.side is not side
-                or existing.quantity != quantity
-                or existing.order_type is not order_type
-                or existing.limit_price != limit_price
-            ):
+            if existing.symbol != symbol.upper().strip() or existing.side is not side or existing.quantity != quantity or existing.order_type is not order_type or existing.limit_price != limit_price:
                 raise ValueError("Idempotency key was already used for a different order")
             approved = existing.status is not OrderStatus.RISK_REJECTED
-            reasons = (
-                ()
-                if approved or existing.rejection_reason is None
-                else (existing.rejection_reason,)
-            )
+            reasons = () if approved or existing.rejection_reason is None else (existing.rejection_reason,)
             return existing, RiskDecision(approved, reasons, self._order_value(existing)), True
         quote = self.market_data.get_quote(symbol)
         order = Order(
@@ -133,13 +123,15 @@ class TradingService:
         self.risk.kill_switch_active = kill_switch
         price = quote.ask if side is Side.BUY else quote.bid
         profile = self.repository.risk_profile(user_id)
-        decision = self.risk.evaluate(order, price, account, limits=profile, open_order_count=self.repository.open_order_count(user_id)) if profile else self.risk.evaluate(order, price, account, open_order_count=self.repository.open_order_count(user_id))
+        decision = (
+            self.risk.evaluate(order, price, account, limits=profile, open_order_count=self.repository.open_order_count(user_id))
+            if profile
+            else self.risk.evaluate(order, price, account, open_order_count=self.repository.open_order_count(user_id))
+        )
         if not decision.approved:
             order.status = OrderStatus.RISK_REJECTED
             order.rejection_reason = "; ".join(decision.reasons)
-        elif order_type is OrderType.LIMIT and not self._limit_marketable(
-            order, quote.bid, quote.ask
-        ):
+        elif order_type is OrderType.LIMIT and not self._limit_marketable(order, quote.bid, quote.ask):
             order.status = OrderStatus.ACCEPTED
         else:
             order.status = OrderStatus.APPROVED

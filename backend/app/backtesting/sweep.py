@@ -111,6 +111,16 @@ def run_ema_sweep(
         strategy = EmaTrendStrategy(params.fast_period, params.slow_period, params.quantity)
         train = {symbol: bars[:split] for symbol, bars in series.items()}
         test = {symbol: bars[split:] for symbol, bars in series.items()}
+        # The training partition is used to explore the parameter combinations.
+        # The test partition represents later, unseen market data and is kept
+        # separate so it can show whether a combination generalizes beyond the
+        # data that was used to choose it.
+        #
+        # Each combination is run on both partitions so callers can compare its
+        # training and held-out performance. The test flag identifies which
+        # result is safe to use when ranking combinations; selecting the winner
+        # from the full history would favor a combination that overfits that
+        # history and would no longer be an independent test.
         output.extend((SweepResult(params, engine.run(train, strategy), False),
                        SweepResult(params, engine.run(test, EmaTrendStrategy(params.fast_period, params.slow_period, params.quantity)), True)))
     return tuple(output)
