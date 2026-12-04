@@ -31,6 +31,8 @@ type SimulationSummary = {
   created_at: string
   dataset_path: string
   configuration_count: number
+  start_date?: string | null
+  end_date?: string | null
   status?: 'running' | 'failed'
 }
 
@@ -246,10 +248,6 @@ export default function SimulationsPage() {
         const saved = await api.simulations()
         if (active) {
           setSimulationHistory(saved)
-          if (saved.length) {
-            const latest = await api.simulation(saved[0].id)
-            if (active) setSimulation(latest as SimulationRun)
-          }
         }
       } catch {
         // Saved results are optional; the page remains usable for a new run.
@@ -341,6 +339,8 @@ export default function SimulationsPage() {
       created_at: new Date().toISOString(),
       dataset_path: '',
       configuration_count: fastPeriods.length * slowPeriods.length,
+      start_date: startDate || null,
+      end_date: endDate || null,
       status: 'running',
     }
 
@@ -370,6 +370,8 @@ export default function SimulationsPage() {
             created_at: new Date().toISOString(),
             dataset_path: '',
             configuration_count: result.results.length,
+            start_date: startDate || null,
+            end_date: endDate || null,
           },
           ...current.filter((item) => item.id !== pendingId && item.id !== result.id),
         ])
@@ -482,7 +484,7 @@ export default function SimulationsPage() {
                     return (
                       <div
                         key={item.id}
-                        className={`flex items-center justify-between gap-3 rounded-md border p-3 text-xs ${selected ? 'border-[#38d6c788] bg-[#102421]' : 'border-[#1d2a38] bg-[#0b131d]'}`}
+                        className='flex items-center justify-between gap-3 rounded-md border border-[#1d2a38] bg-[#0b131d] p-3 text-xs transition-colors hover:border-[#38d6c788] hover:bg-[#102421]'
                       >
                         <span className='min-w-0'>
                           <strong className='block truncate text-white mb-1'>{item.name}</strong>
@@ -492,13 +494,17 @@ export default function SimulationsPage() {
                             ) : isFailed ? (
                               <span className='text-[#ffb5b5]'>Simulation failed. Check the error message above.</span>
                             ) : (
-                              <>{new Date(item.created_at).toLocaleString()} · {item.configuration_count} configurations</>
+                              <span className='mt-1 block'>{item.configuration_count} configurations</span>
                             )}
-                            <span className='mt-1 block text-[#38d6c7]'>{strategyLabels[item.strategy_id] ?? item.strategy_id}</span>
+                            <span className='mt-1 block text-[#38d6c7]'>
+                              {strategyLabels[item.strategy_id] ?? item.strategy_id}
+                              {!isRunning && !isFailed && <span className='ml-2 text-[#7f91a5]'>· {item.start_date || item.end_date ? `${item.start_date ?? 'Beginning'} – ${item.end_date ?? 'Latest'}` : 'Date range unavailable'}</span>}
+                            </span>
                           </span>
                         </span>
+                        {!isRunning && !isFailed && <span className='ml-auto shrink-0 text-right text-[#7f91a5]'>{new Date(item.created_at).toLocaleString()}</span>}
                         <div className='flex shrink-0 items-center gap-1'>
-                          {isRunning ? <span className='text-xs text-[#f2d28c]'>Running…</span> : !isFailed && <Button type='button' variant={selected ? 'secondary' : 'ghost'} size='sm' onClick={() => void selectSimulation(item.id)}>View results</Button>}
+                          {isRunning ? <span className='text-xs text-[#f2d28c]'>Running…</span> : !isFailed && <Button type='button' variant='secondary' size='sm' onClick={() => void selectSimulation(item.id)}>View results</Button>}
                           <Button
                             type='button'
                             variant='ghost'

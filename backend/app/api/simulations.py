@@ -117,10 +117,23 @@ async def run_simulation(payload: SimulationRequest, request: Request, user: Aut
 async def list_simulations(request: Request, user: AuthenticatedUser = Depends(current_user)) -> list[dict[str, object]]:
     with request.app.state.session_factory() as session:
         rows = session.scalars(select(SimulationExperimentRecord).where(SimulationExperimentRecord.user_id == user.id).order_by(SimulationExperimentRecord.created_at.desc())).all()
-        return [
-            {"id": row.id, "name": row.name, "strategy_id": row.strategy_id, "created_at": row.created_at, "dataset_path": row.dataset_path, "configuration_count": len(json.loads(row.results_json))}
-            for row in rows
-        ]
+        summaries = []
+        for row in rows:
+            configuration = json.loads(row.symbols_json)
+            run_request = configuration.get("request", {})
+            summaries.append(
+                {
+                    "id": row.id,
+                    "name": row.name,
+                    "strategy_id": row.strategy_id,
+                    "created_at": row.created_at,
+                    "dataset_path": row.dataset_path,
+                    "configuration_count": len(json.loads(row.results_json)),
+                    "start_date": run_request.get("start_date"),
+                    "end_date": run_request.get("end_date"),
+                }
+            )
+        return summaries
 
 
 @router.get("/{experiment_id}")
