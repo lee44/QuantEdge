@@ -564,9 +564,12 @@ export default function SimulationsPage() {
                     const chartMaxPrice = chartTrades.length ? Math.max(...chartTrades.map(({ price }) => price)) : 1
                     const chartPriceRange = Math.max(chartMaxPrice - chartMinPrice, chartMaxPrice * 0.002, 0.01)
                     const chartY = (price: number) => 310 - ((price - chartMinPrice) / chartPriceRange) * 260
+                    const plotLeft = 48
+                    const plotRight = 1192
+                    const plotWidth = plotRight - plotLeft
                     const tradeAxisTicks = Array.from({ length: 24 }, (_, tickIndex) => {
                       const timestamp = chartWindowStart + tickIndex * 60 * 60 * 1000
-                      const x = 48 + (tickIndex / 23) * 1152
+                      const x = plotLeft + (tickIndex / 23) * plotWidth
                       const date = new Date(timestamp)
                       return {
                         x,
@@ -667,7 +670,7 @@ export default function SimulationsPage() {
                                       )}
                                       <svg
                                         viewBox='0 0 1200 360'
-                                        preserveAspectRatio='xMidYMid meet'
+                                        preserveAspectRatio='none'
                                         className='absolute inset-0 block h-full w-full overflow-visible'
                                         role='img'
                                         aria-label='Execution price chart'
@@ -684,7 +687,7 @@ export default function SimulationsPage() {
                                           let nearestIndex = -1
                                           let nearestDistance = 64
                                           chartTrades.forEach(({ trade, index }, chartIndex) => {
-                                            const pointX = chartTrades.length === 1 ? 624 : 48 + (chartIndex / (chartTrades.length - 1)) * 1152
+                                            const pointX = chartTrades.length === 1 ? (plotLeft + plotRight) / 2 : plotLeft + (chartIndex / (chartTrades.length - 1)) * plotWidth
                                             const pointY = chartY(Number(trade.price))
                                             const distance = Math.hypot(x - pointX, y - pointY)
                                             if (distance < nearestDistance) {
@@ -692,7 +695,9 @@ export default function SimulationsPage() {
                                               nearestDistance = distance
                                             }
                                           })
-                                          setHoveredTrade(nearestIndex >= 0 ? { key: resultKey, index: nearestIndex, x: (x / 600) * 100, y: (y / 150) * 100 } : null)
+                                          const tooltipX = (x / 1200) * 100
+                                          const tooltipY = (y / 360) * 100
+                                          setHoveredTrade(nearestIndex >= 0 ? { key: resultKey, index: nearestIndex, x: tooltipX, y: tooltipY } : null)
                                         }}
                                         onMouseLeave={() => setHoveredTrade(null)}
                                       >
@@ -710,12 +715,12 @@ export default function SimulationsPage() {
                                           points={chartTrades
                                             .map(
                                               ({ trade }, index) =>
-                                                `${chartTrades.length === 1 ? 624 : 48 + (index / (chartTrades.length - 1)) * 1152},${chartY(Number(trade.price))}`,
+                                                `${chartTrades.length === 1 ? (plotLeft + plotRight) / 2 : plotLeft + (index / (chartTrades.length - 1)) * plotWidth},${chartY(Number(trade.price))}`,
                                             )
                                             .join(' ')}
                                         /> : <text x='300' y='90' textAnchor='middle' fill='#647587' fontSize='11'>No trades in this window</text>}
                                         {chartTrades.map(({ trade, index }, chartIndex) => {
-                                          const x = chartTrades.length === 1 ? 624 : 48 + (chartIndex / (chartTrades.length - 1)) * 1152
+                                          const x = chartTrades.length === 1 ? (plotLeft + plotRight) / 2 : plotLeft + (chartIndex / (chartTrades.length - 1)) * plotWidth
                                           const y = chartY(Number(trade.price))
                                           const isHovered = hoveredTrade?.key === resultKey && hoveredTrade.index === index
                                           return (
