@@ -197,6 +197,62 @@ def test_worker_uses_local_graph_provider(monkeypatch, tmp_path, provider, graph
     assert json.loads(output.read_text()) == {"sections": {"Market": "Local market report"}, "signal": "Hold"}
 
 
+def test_position_report_preserves_graph_context_and_decision_sections(monkeypatch, tmp_path):
+    """Show the supplied position and the graph stages that use it.
+
+    Args:
+        monkeypatch: Pytest patch fixture.
+        tmp_path: Temporary snapshot and result directory.
+    """
+    from tradingagents import default_config  # type: ignore[import-untyped]
+    from tradingagents.graph import trading_graph  # type: ignore[import-untyped]
+
+    class FakeGraph:
+        """Return representative TradingAgents state without provider calls."""
+
+        def __init__(self, config):
+            """Accept the worker's graph configuration.
+
+            Args:
+                config: Provider and model settings.
+            """
+            self.config = config
+
+        def propagate(self, symbol, analysis_date, portfolio):
+            """Keep the portfolio prompt in the returned graph state.
+
+            Args:
+                symbol: Analyzed ticker.
+                analysis_date: Analysis date.
+                portfolio: Validated account snapshot.
+
+            Returns:
+                Representative graph state and rating.
+            """
+            context = portfolio.render(symbol)
+            assert "2 units" in context
+            assert "average price 100.00" in context
+            assert "Current unrealized P&L: 20.00 USD" in context
+            return {"portfolio_context": context, "market_report": "Market evidence",
+                    "trader_investment_plan": "Trader weighs the existing position",
+                    "risk_debate_state": {"history": "Risk weighs the existing position"},
+                    "final_trade_decision": "Hold the position"}, "Hold"
+
+    monkeypatch.setattr(default_config, "build_default_config", lambda: {})
+    monkeypatch.setattr(trading_graph, "TradingAgentsGraph", FakeGraph)
+    snapshot = {"positions": [{"ticker": "AAPL", "quantity": "2", "average_price": "100"}],
+                "cash": "500", "currency": "USD", "unrealized_pl": "20.00",
+                "quote_source": "SIMULATED", "captured_at": "2026-12-07T00:00:00+00:00"}
+    context_path = tmp_path / "position.json"
+    output = tmp_path / "report.json"
+    context_path.write_text(json.dumps(snapshot), encoding="utf-8")
+    worker.generate_report("AAPL", "2026-12-07", "openai", "openai/gpt-4.1", output, context_path)
+    result = json.loads(output.read_text(encoding="utf-8"))
+    assert result["sections"]["Trader proposal"] == "Trader weighs the existing position"
+    assert result["sections"]["Risk review"] == "Risk weighs the existing position"
+    assert result["sections"]["Decision"] == "Hold the position"
+
+
 @pytest.mark.parametrize(("signal", "verdict"),
                          [("Buy", "Buy"), ("Overweight", "Buy"), ("Hold", "Hold"),
                           ("Underweight", "Sell"), ("Sell", "Sell"), ("REVIEW", None)])

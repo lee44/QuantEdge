@@ -55,10 +55,18 @@ def generate_report(symbol: str, analysis_date: str, provider: str, model: str, 
 
         context = PositionPortfolioContext.model_validate(snapshot)
     state, signal = graph.propagate(symbol, analysis_date, portfolio=context) if context else graph.propagate(symbol, analysis_date)
+    if context and state.get("portfolio_context") != context.render(symbol):
+        raise ValueError("TradingAgents did not retain the supplied portfolio context")
     sections = {title: str(state.get(key, ""))[:30_000]
                 for title, key in (("Market", "market_report"), ("Sentiment", "sentiment_report"),
                                    ("News", "news_report"), ("Fundamentals", "fundamentals_report"),
-                                   ("Decision", "final_trade_decision")) if state.get(key)}
+                                   ("Research plan", "investment_plan"),
+                                   ("Trader proposal", "trader_investment_plan")) if state.get(key)}
+    risk_state = state.get("risk_debate_state")
+    if isinstance(risk_state, dict) and risk_state.get("history"):
+        sections["Risk review"] = str(risk_state["history"])[:30_000]
+    if state.get("final_trade_decision"):
+        sections["Decision"] = str(state["final_trade_decision"])[:30_000]
     if not sections:
         raise ValueError("TradingAgents produced no report sections")
     output_path.write_text(json.dumps({"sections": sections, "signal": signal}), encoding="utf-8")

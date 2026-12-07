@@ -181,7 +181,18 @@ export function Phase5Panel({ symbol, includePosition = false }: { symbol: strin
                           </section>
                           <p><b>{report.symbol} research</b> · analyzed {report.analysis_date} · generated {new Date(report.generated_at).toLocaleString()}</p>
                           <p className='text-xs text-[#7f91a5]'>Source: {report.data_source}. Model: {report.model}.</p>
-                          {report.position_context && <p className='text-xs text-[#8da0b3]'>Position used: {report.position_context.positions[0]?.quantity} {report.symbol} at {moneyForResearch(report.position_context.positions[0]?.average_price)} average entry; unrealized P&amp;L {moneyForResearch(report.position_context.unrealized_pl)}. Snapshot: {new Date(report.position_context.captured_at).toLocaleString()}; quote source: {report.position_context.quote_source}.</p>}
+                          {includePosition && report.position_context ? (
+                            <section aria-label='Position supplied to TradingAgents' className='rounded-lg border border-[#2a3b4d] bg-[#111d29] p-4'>
+                              <h3 className='font-semibold'>Your position supplied to TradingAgents</h3>
+                              <dl className='mt-3 grid gap-3 text-sm sm:grid-cols-2'>
+                                <div><dt className='text-[#8da0b3]'>Quantity</dt><dd>{report.position_context.positions[0]?.quantity} {report.symbol}</dd></div>
+                                <div><dt className='text-[#8da0b3]'>Average entry</dt><dd>{moneyForResearch(report.position_context.positions[0]?.average_price)}</dd></div>
+                                <div><dt className='text-[#8da0b3]'>Unrealized P&amp;L</dt><dd>{moneyForResearch(report.position_context.unrealized_pl)}</dd></div>
+                                <div><dt className='text-[#8da0b3]'>Quote source</dt><dd>{report.position_context.quote_source}</dd></div>
+                              </dl>
+                              <p className='mt-3 text-xs text-[#8da0b3]'>Snapshot taken {new Date(report.position_context.captured_at).toLocaleString()}. These are inputs, not a claim made by the model.</p>
+                            </section>
+                          ) : includePosition && <p role='note' className='text-sm text-[#fbbf24]'>This saved report has no position snapshot. Generate a new Portfolio report to get a position-aware analysis.</p>}
                           {Object.entries(report.sections).filter(([, content]) => content).map(([title, content]) => (
                             <ResearchSection key={`${report.generated_at}-${title}`} title={title} content={content} />
                           ))}

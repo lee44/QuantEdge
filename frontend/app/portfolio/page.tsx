@@ -1,6 +1,6 @@
 'use client'
 import { useQuery } from '@tanstack/react-query'
-import { WalletCards } from 'lucide-react'
+import { LoaderCircle, WalletCards } from 'lucide-react'
 import { useState } from 'react'
 import { AppShell } from '@/components/app-shell'
 import { Phase5Panel } from '@/components/phase5-panel'
@@ -9,6 +9,39 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 const money = (value?: string) => (value ? Number(value).toLocaleString('en-US', { style: 'currency', currency: 'USD' }) : '—')
+
+/**
+ * Show the persisted position research status on its Portfolio row.
+ *
+ * Args:
+ *   symbol: Open position ticker.
+ *   onAnalyze: Opens the research controls for this position.
+ *
+ * Returns:
+ *   A button that shows progress while position research is active.
+ */
+function PortfolioAnalyzeButton({ symbol, onAnalyze }: { symbol: string; onAnalyze: () => void }) {
+  const jobs = useQuery({
+    queryKey: ['research-jobs', symbol, true],
+    queryFn: () => api.tradingAgentsJobs(symbol, true),
+    refetchInterval: (query) => query.state.data?.some((job) => job.status === 'QUEUED' || job.status === 'RUNNING') ? 3000 : false,
+  })
+  const analyzing = jobs.data?.some((job) => job.status === 'QUEUED' || job.status === 'RUNNING') ?? false
+
+  return (
+    <Button type='button' size='sm' variant='secondary' onClick={onAnalyze} aria-label={`${symbol}: ${analyzing ? 'Analyzing, open reports' : 'Analyze'}`}>
+      {analyzing && <LoaderCircle aria-hidden='true' className='size-4 animate-spin' />}
+      {analyzing ? 'Analyzing…' : 'Analyze'}
+    </Button>
+  )
+}
+
+/**
+ * Render account positions with access to position-aware research.
+ *
+ * Returns:
+ *   The Portfolio page.
+ */
 export default function PortfolioPage() {
   const account = useQuery({ queryKey: ['account'], queryFn: api.account, refetchInterval: 5_000 })
   const [researchSymbol, setResearchSymbol] = useState<string | null>(null)
@@ -50,7 +83,7 @@ export default function PortfolioPage() {
                     <TableCell>{money(position.average_entry_price)}</TableCell>
                     <TableCell>{money(position.market_value)}</TableCell>
                     <TableCell className={Number(position.unrealized_pl) >= 0 ? 'text-[#4ade80]' : 'text-[#fb7185]'}>{money(position.unrealized_pl)}</TableCell>
-                    <TableCell><Button type='button' size='sm' variant='secondary' onClick={() => setResearchSymbol(position.symbol)}>Analyze</Button></TableCell>
+                    <TableCell><PortfolioAnalyzeButton symbol={position.symbol} onAnalyze={() => setResearchSymbol(position.symbol)} /></TableCell>
                   </TableRow>
                 ))}
               </TableBody>
