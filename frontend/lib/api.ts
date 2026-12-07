@@ -48,6 +48,9 @@ export type User = { id: string; email: string; role: "ADMIN" | "TRADER" | "ANAL
 export type ScreenerRow = { symbol: string; last: string; change_percent: string; short_average: string; long_average: string; trend: string; volume: number };
 export type Bot = { id: string; name: string; strategy_id: string; symbol: string; parameters: { fast_period: number; slow_period: number; quantity: string }; environment: string; status: string; last_state: string | null; last_error: string | null; last_heartbeat_at: string | null; created_at: string; updated_at: string };
 export type SimulationSummary = { id: string; name: string; strategy_id: string; created_at: string; dataset_path: string; configuration_count: number; start_date?: string | null; end_date?: string | null };
+export type ResearchProvider = 'openai' | 'ollama' | 'lm_studio';
+export type ResearchReport = { symbol: string; analysis_date: string; generated_at: string; rating: string; verdict: 'Buy' | 'Hold' | 'Sell' | null; provider: ResearchProvider; data_source: string; model: string; sections: Record<string, string>; position_context?: { positions: Array<{ ticker: string; quantity: string; average_price: string }>; unrealized_pl: string; quote_source: string; captured_at: string } | null; disclaimer: string };
+export type ResearchJob = { id: string; symbol: string; analysis_date: string; provider: ResearchProvider; status: 'QUEUED' | 'RUNNING' | 'SUCCEEDED' | 'FAILED'; error: string | null; created_at: string; updated_at: string; report?: ResearchReport };
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const csrf = typeof document === "undefined"
@@ -105,6 +108,9 @@ export const api = {
   }),
   screener: () => request<ScreenerRow[]>("/screener"),
   advisory: (symbol: string) => request<{ analysis: { action: string; reason: string; disclaimer: string } }>(`/advisory/${symbol}`),
+  startTradingAgentsResearch: (symbol: string, provider: ResearchProvider, includePosition = false) => request<ResearchJob>("/research/tradingagents", { method: "POST", body: JSON.stringify({ symbol, provider, include_position: includePosition }) }),
+  tradingAgentsJobs: (symbol: string) => request<ResearchJob[]>(`/research/tradingagents?symbol=${encodeURIComponent(symbol)}`),
+  tradingAgentsJob: (id: string) => request<ResearchJob>(`/research/tradingagents/${encodeURIComponent(id)}`),
   notifications: () => request<Array<{ id: string; type: string; message: string; created_at: string; read: boolean }>>("/notifications"),
   audit: () => request<Array<{ id: string; event_type: string; resource_id: string | null; detail: string | null; created_at: string }>>("/audit"),
   performance: () => request<{ starting_equity: string; current_equity: string; return_percent: string }>("/performance"),

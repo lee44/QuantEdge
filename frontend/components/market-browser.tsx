@@ -6,6 +6,7 @@ import { api } from '@/lib/api'
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 import { MarketAssetDetail } from '@/components/market-asset-detail'
+import { Phase5Panel } from '@/components/phase5-panel'
 
 type MarketBrowserProps = {
   query: string
@@ -17,16 +18,25 @@ type MarketBrowserProps = {
 /**
  * Render Alpaca ticker suggestions and the selected ticker's market data.
  *
- * @param query Current search input.
- * @param onQueryChange Updates the search input.
- * @param onSelectSymbol Notifies the page when a ticker is chosen.
- * @returns Markets search and selected ticker display.
+ * Args:
+ *   query: Current search input.
+ *   onQueryChange: Updates the search input.
+ *   onSelectSymbol: Notifies the page when a ticker is chosen.
+ *   selectedSymbol: Selected ticker to restore after navigation.
+ *
+ * Returns:
+ *   Markets search and selected ticker display.
  */
 export function MarketBrowser({ query, onQueryChange, onSelectSymbol, selectedSymbol }: MarketBrowserProps) {
   const [selectedAsset, setSelectedAsset] = useState<{ symbol: string; name: string } | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
   const [suggestionsOpen, setSuggestionsOpen] = useState(true)
   const [activeSuggestion, setActiveSuggestion] = useState(0)
+  useEffect(() => {
+    if (selectedSymbol) {
+      setSelectedAsset((current) => current?.symbol === selectedSymbol ? current : { symbol: selectedSymbol, name: selectedSymbol })
+    }
+  }, [selectedSymbol])
   const normalizedQuery = query.trim().toUpperCase()
   useEffect(() => {
     const timer = window.setTimeout(() => setSearchQuery(normalizedQuery), 300)
@@ -68,7 +78,8 @@ export function MarketBrowser({ query, onQueryChange, onSelectSymbol, selectedSy
   return (
     <div className='scroll-mt-20' id='markets' aria-label='Ticker search and market details'>
       <div className={selectedSymbol ? 'relative z-30 w-full' : 'mx-auto w-full max-w-5xl'}>
-        <div className={selectedSymbol ? 'flex w-full justify-end' : ''}>
+        <div className={selectedSymbol ? 'flex w-full flex-wrap items-center justify-end gap-2' : ''}>
+          {selectedSymbol && <Phase5Panel key={selectedSymbol} symbol={selectedSymbol} />}
           <div className={selectedSymbol ? 'w-64 max-w-full' : 'w-full'}>
             <div className='relative w-full'>
               <div className={`flex items-center gap-2 rounded-md border border-[#1d2a38] bg-[#080d14] pl-4 pr-1 shadow-lg ${selectedSymbol ? 'h-9' : 'h-12'}`}>

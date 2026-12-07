@@ -26,3 +26,31 @@
     font-size: 14px;
   }
 }
+
+@layer components {
+  .research-markdown {
+    @apply break-words text-sm leading-7 text-[#a9b7c5];
+  }
+
+  .research-markdown > :first-child { @apply mt-0; }
+  .research-markdown > :last-child { @apply mb-0; }
+  .research-markdown p { @apply my-3; }
+  .research-markdown h1 { @apply mb-3 mt-6 text-xl font-semibold text-[#e9f0f7]; }
+  .research-markdown h2 { @apply mb-2 mt-5 text-lg font-semibold text-[#e9f0f7]; }
+  .research-markdown h3,
+  .research-markdown h4 { @apply mb-2 mt-4 text-base font-semibold text-[#e9f0f7]; }
+  .research-markdown ul { @apply my-3 list-disc space-y-1 pl-6; }
+  .research-markdown ol { @apply my-3 list-decimal space-y-1 pl-6; }
+  .research-markdown li > p { @apply my-0; }
+  .research-markdown blockquote { @apply my-4 border-l-2 border-[#44c8bd] pl-4 italic text-[#c5d4df]; }
+  .research-markdown a { @apply text-[#60d6cd] underline underline-offset-2 hover:text-[#a4f2e9]; }
+  .research-markdown strong { @apply font-semibold text-[#e9f0f7]; }
+  .research-markdown hr { @apply my-5 border-[#263748]; }
+  .research-markdown table { @apply my-4 block w-full overflow-x-auto text-left text-xs; }
+  .research-markdown th { @apply border-b border-[#405568] bg-[#14212d] px-3 py-2 font-semibold text-[#e9f0f7]; }
+  .research-markdown td { @apply border-b border-[#263748] px-3 py-2 align-top; }
+  .research-markdown tr:nth-child(even) { @apply bg-[#101b26]; }
+  .research-markdown pre { @apply my-4 overflow-x-auto rounded-md bg-[#070e16] p-3 text-xs leading-5; }
+  .research-markdown code { @apply break-normal rounded bg-[#172633] px-1 py-0.5 font-mono text-xs text-[#d6e9ee]; }
+  .research-markdown pre code { @apply bg-transparent p-0; }
+}

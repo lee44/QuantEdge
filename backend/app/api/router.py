@@ -1,9 +1,9 @@
 import json
 import re
 from asyncio import gather, to_thread
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
-from typing import cast
+from typing import Literal, cast
 
 from app.api.auth import csrf_protected, current_user, require_roles
 from app.api.schemas import AccountRead, BarRead, BotCreate, BotRead, KillSwitchUpdate, OrderCreate, OrderRead, OrderSubmission, PositionRead, QuoteRead, StrategyDraft, WatchlistItem, WatchlistUpdate
@@ -14,14 +14,24 @@ from app.services.auth import AuthenticatedUser
 from app.services.alpaca_assets import get_alpaca_asset, search_alpaca_assets
 from app.services.alpaca_market import alpaca_bars, alpaca_snapshot
 from app.services.trading import TradingService
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
+from app.services.research_jobs import create_job, execute_job, expire_stale_jobs, job_view
+from app.models import ResearchJobRecord
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
+from sqlalchemy import select
 
 
 class RiskProfileUpdate(BaseModel):
     max_order_notional: Decimal = Field(gt=0)
     max_position_percent: Decimal = Field(gt=0, le=100)
     max_order_quantity: Decimal = Field(gt=0)
+
+
+class TradingAgentsRequest(BaseModel):
+    symbol: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9.\-]{0,19}$")
+    analysis_date: date = Field(default_factory=lambda: datetime.now(UTC).date())
+    provider: Literal["openai", "tauric", "ollama", "lm_studio"]
+    include_position: bool = False
 
 
 router = APIRouter()
@@ -226,6 +236,100 @@ async def advisory_analysis(symbol: str, request: Request, _user: AuthenticatedU
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     return {"analysis": advisory(summary), "metrics": summary}
+
+
+@router.post("/research/tradingagents", status_code=202)
+async def tradingagents_report(payload: TradingAgentsRequest, request: Request, background_tasks: BackgroundTasks, _user: AuthenticatedUser = Depends(current_user), _csrf: None = Depends(csrf_protected)) -> dict[str, object]:
+    """Queue authenticated TradingAgents research and return immediately.
+
+    Args:
+        payload: Validated ticker and date.
+        request: FastAPI request with server settings.
+        background_tasks: Work scheduled after the HTTP response.
+        _user: Authenticated user.
+        _csrf: CSRF validation dependency.
+
+    Returns:
+        Persisted job metadata for polling and later retrieval.
+    """
+    research_settings = request.app.state.settings
+    symbol = payload.symbol.upper()
+    position_context = None
+    if payload.include_position:
+        account_state = request.app.state.trading.account(_user.id)
+        position = account_state.positions.get(symbol)
+        if position is None:
+            raise HTTPException(status_code=409, detail="Position is no longer open; refresh Portfolio")
+        quote = request.app.state.market_data.get_quote(symbol)
+        position_context = {
+            "positions": [{"ticker": symbol, "quantity": str(position.quantity),
+                           "average_price": str(position.average_entry_price)}],
+            "cash": str(account_state.cash), "currency": "USD",
+            "unrealized_pl": str(((quote.last - position.average_entry_price) * position.quantity).quantize(MONEY)),
+            "quote_source": quote.source, "captured_at": datetime.now(UTC).isoformat(),
+        }
+    record, created = create_job(request.app.state.session_factory, _user.id, symbol,
+                                 payload.analysis_date, payload.provider)
+    if payload.include_position and not created:
+        raise HTTPException(status_code=409, detail="Research is already in progress for this symbol and provider")
+    if created:
+        arguments = (
+            symbol, payload.analysis_date, payload.provider, _user.id,
+            research_settings.openai_api_key.get_secret_value() if research_settings.openai_api_key else None,
+            research_settings.tauric_api_key.get_secret_value() if research_settings.tauric_api_key else None,
+            research_settings.tradingagents_openai_model,
+            research_settings.tradingagents_ollama_model,
+            research_settings.tradingagents_ollama_base_url,
+            research_settings.tradingagents_lm_studio_model,
+            research_settings.tradingagents_lm_studio_base_url,
+            position_context,
+        )
+        background_tasks.add_task(execute_job, request.app.state.session_factory, record.id, arguments)
+    return job_view(record)
+
+
+@router.get("/research/tradingagents")
+async def list_tradingagents_reports(request: Request, symbol: str | None = Query(default=None, pattern=r"^[A-Za-z0-9][A-Za-z0-9.\-]{0,19}$"), user: AuthenticatedUser = Depends(current_user)) -> list[dict[str, object]]:
+    """List recent research jobs for the authenticated user.
+
+    Args:
+        request: FastAPI request with the session factory.
+        symbol: Optional ticker filter.
+        user: Authenticated account owner.
+
+    Returns:
+        Up to twenty newest job summaries.
+    """
+    factory = request.app.state.session_factory
+    expire_stale_jobs(factory, user.id)
+    with factory() as session:
+        query = select(ResearchJobRecord).where(ResearchJobRecord.user_id == user.id)
+        if symbol:
+            query = query.where(ResearchJobRecord.symbol == symbol.upper())
+        records = session.scalars(query.order_by(ResearchJobRecord.created_at.desc()).limit(20)).all()
+        return [job_view(record) for record in records]
+
+
+@router.get("/research/tradingagents/{job_id}")
+async def get_tradingagents_report(job_id: str, request: Request, user: AuthenticatedUser = Depends(current_user)) -> dict[str, object]:
+    """Return one user's job status and its report once complete.
+
+    Args:
+        job_id: Persisted research job ID.
+        request: FastAPI request with the session factory.
+        user: Authenticated account owner.
+
+    Returns:
+        Job metadata and optional completed report.
+    """
+    factory = request.app.state.session_factory
+    expire_stale_jobs(factory, user.id)
+    with factory() as session:
+        record = session.scalar(select(ResearchJobRecord).where(ResearchJobRecord.id == job_id,
+                                                                 ResearchJobRecord.user_id == user.id))
+        if record is None:
+            raise HTTPException(status_code=404, detail="Research job not found")
+        return job_view(record, include_report=True)
 
 
 @router.get("/notifications")

@@ -61,6 +61,7 @@ Current verification: watchlists are persisted per user with API coverage, histo
 - [x] Deterministic authenticated screener over available market symbols
 - [x] Proposal-only strategy builder with validated parameters
 - [x] Advisory analysis endpoint and dashboard panel, isolated from execution permissions
+- [x] Optional TradingAgents Python research using OpenAI, Ollama, or LM Studio, with separate Generate Report and View Reports actions, persisted background jobs, and user-scoped history, isolated from order submission; model-server runs pending validation
 - [x] User-scoped notifications
 - [x] Read-only user-scoped audit history UI
 - [x] Persisted-snapshot performance summary and dashboard UI

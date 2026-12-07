@@ -5,6 +5,7 @@ import { useState } from 'react'
 import { api } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Card, CardContent, CardHeader } from '@/components/ui/card'
 import { SectionHeading, fieldLabelClass } from '@/components/page-layout'
 
@@ -28,10 +29,12 @@ export function OrderTicket({ symbol, onSymbolChange, onSubmitted }: OrderTicket
   const client = useQueryClient()
   const [side, setSide] = useState<'BUY' | 'SELL'>('BUY')
   const [quantity, setQuantity] = useState('1')
+  const [orderType, setOrderType] = useState<'MARKET' | 'LIMIT'>('MARKET')
+  const [limitPrice, setLimitPrice] = useState('')
   const [message, setMessage] = useState<string | null>(null)
   const quote = useQuery({ queryKey: ['quote', symbol], queryFn: () => api.quote(symbol), enabled: symbol.length > 0 })
   const order = useMutation({
-    mutationFn: () => api.submitOrder({ symbol, side, quantity, order_type: 'MARKET' }),
+    mutationFn: () => api.submitOrder({ symbol, side, quantity, order_type: orderType, ...(orderType === 'LIMIT' ? { limit_price: limitPrice } : {}) }),
     onSuccess: (result) => {
       setMessage(result.risk_approved ? `Order ${result.order.status.toLowerCase()}.` : result.risk_reasons.join(' · '))
       void client.invalidateQueries({ queryKey: ['account'] })
@@ -40,7 +43,8 @@ export function OrderTicket({ symbol, onSymbolChange, onSubmitted }: OrderTicket
     },
     onError: (error: Error) => setMessage(error.message),
   })
-  const estimate = Number(quantity || 0) * Number(side === 'BUY' ? quote.data?.ask : quote.data?.bid)
+  const estimate = Number(quantity || 0) * Number(orderType === 'LIMIT' ? limitPrice : side === 'BUY' ? quote.data?.ask : quote.data?.bid)
+  const validLimit = orderType !== 'LIMIT' || (Number.isFinite(Number(limitPrice)) && Number(limitPrice) > 0)
 
   return (
     <Card className='lg:row-span-2' aria-labelledby='ticket-title'>
@@ -77,11 +81,25 @@ export function OrderTicket({ symbol, onSymbolChange, onSubmitted }: OrderTicket
           Quantity
           <Input className='mt-2' type='number' min='0.000001' step='1' value={quantity} onChange={(e) => setQuantity(e.target.value)} />
         </label>
+        <div className={fieldLabelClass}>
+          <span id='order-type-label'>Order type</span>
+          <Select value={orderType} onValueChange={(value: 'MARKET' | 'LIMIT') => setOrderType(value)}>
+            <SelectTrigger className='mt-2' aria-labelledby='order-type-label'><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value='MARKET'>Market</SelectItem>
+              <SelectItem value='LIMIT'>Limit</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+        {orderType === 'LIMIT' && <label className={fieldLabelClass}>
+          Limit price
+          <Input className='mt-2' type='number' min='0.0001' step='0.0001' value={limitPrice} onChange={(e) => setLimitPrice(e.target.value)} />
+        </label>}
         <div className='mt-4 flex justify-between border-t border-[#1d2a38] pt-3 text-xs text-[#7f91a5]'>
           <span>Estimated value</span>
           <strong className='text-[#e9f0f7]'>${Number.isFinite(estimate) ? estimate.toLocaleString(undefined, { maximumFractionDigits: 2 }) : '—'}</strong>
         </div>
-        <Button className='mt-4 w-full' variant={side === 'BUY' ? 'default' : 'secondary'} disabled={order.isPending || !quote.data} onClick={() => order.mutate()}>
+        <Button className='mt-4 w-full' variant={side === 'BUY' ? 'default' : 'secondary'} disabled={order.isPending || !quote.data || !validLimit || !(Number(quantity) > 0)} onClick={() => order.mutate()}>
           {order.isPending ? 'Validating…' : `Review & ${side.toLowerCase()}`}
         </Button>
         <p className='mt-3 text-xs leading-5 text-[#647587]'>All orders pass centralized risk controls. Simulated fills do not represent market execution.</p>

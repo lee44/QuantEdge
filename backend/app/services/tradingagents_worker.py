@@ -1,0 +1,69 @@
+"""Subprocess entry point for isolated TradingAgents Python research."""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+from pathlib import Path
+
+
+def generate_report(symbol: str, analysis_date: str, provider: str, model: str, output_path: Path,
+                    context_path: Path | None = None) -> None:
+    """Generate a full TradingAgents report without sharing package globals.
+
+    Args:
+        symbol: Validated market ticker.
+        analysis_date: Requested research date.
+        provider: Backend-selected model provider.
+        model: Model identifier served by that provider.
+        output_path: Private JSON result path for the parent process.
+        context_path: Private server-sourced position snapshot, if supplied.
+    """
+    from tradingagents.default_config import build_default_config  # type: ignore[import-untyped]
+    from tradingagents.graph.trading_graph import TradingAgentsGraph  # type: ignore[import-untyped]
+    from tradingagents.portfolio import PortfolioContext  # type: ignore[import-untyped]
+
+    graph_provider = {"openai": "openai", "ollama": "ollama", "lm_studio": "openai_compatible"}[provider]
+    endpoint = os.environ.get("TRADINGAGENTS_LOCAL_BASE_URL") or None
+    config = build_default_config()
+    config.update({"llm_provider": graph_provider, "backend_url": endpoint,
+                   "quick_think_backend_url": None, "deep_think_backend_url": None,
+                   "quick_think_provider": graph_provider,
+                   "deep_think_provider": graph_provider, "quick_think_llm": model.removeprefix("openai/") if provider == "openai" else model,
+                   "deep_think_llm": model.removeprefix("openai/") if provider == "openai" else model,
+                   "checkpoint_enabled": False})
+    graph = TradingAgentsGraph(config=config)
+    context = None
+    if context_path:
+        snapshot = json.loads(context_path.read_text(encoding="utf-8"))
+        class PositionPortfolioContext(PortfolioContext):
+            """Include current unrealized P&L in the graph's position prompt."""
+
+            def render(self, ticker: str) -> str:
+                """Render holdings with the source account's current P&L.
+
+                Args:
+                    ticker: Analyzed symbol.
+
+                Returns:
+                    Portfolio prompt including unrealized P&L.
+                """
+                return (super().render(ticker)
+                        + f"\n- Current unrealized P&L: {snapshot['unrealized_pl']} USD"
+                        + f"\n- Position snapshot: {snapshot['captured_at']}; quote source: {snapshot['quote_source']}")
+
+        context = PositionPortfolioContext.model_validate(snapshot)
+    state, signal = graph.propagate(symbol, analysis_date, portfolio=context) if context else graph.propagate(symbol, analysis_date)
+    sections = {title: str(state.get(key, ""))[:30_000]
+                for title, key in (("Market", "market_report"), ("Sentiment", "sentiment_report"),
+                                   ("News", "news_report"), ("Fundamentals", "fundamentals_report"),
+                                   ("Decision", "final_trade_decision")) if state.get(key)}
+    if not sections:
+        raise ValueError("TradingAgents produced no report sections")
+    output_path.write_text(json.dumps({"sections": sections, "signal": signal}), encoding="utf-8")
+
+
+if __name__ == "__main__":
+    generate_report(sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], Path(sys.argv[5]),
+                    Path(sys.argv[6]) if len(sys.argv) > 6 else None)

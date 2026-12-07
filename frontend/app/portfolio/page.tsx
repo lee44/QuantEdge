@@ -1,12 +1,17 @@
 'use client'
 import { useQuery } from '@tanstack/react-query'
 import { WalletCards } from 'lucide-react'
+import { useState } from 'react'
 import { AppShell } from '@/components/app-shell'
+import { Phase5Panel } from '@/components/phase5-panel'
 import { api } from '@/lib/api'
+import { Button } from '@/components/ui/button'
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 const money = (value?: string) => (value ? Number(value).toLocaleString('en-US', { style: 'currency', currency: 'USD' }) : '—')
 export default function PortfolioPage() {
   const account = useQuery({ queryKey: ['account'], queryFn: api.account, refetchInterval: 5_000 })
+  const [researchSymbol, setResearchSymbol] = useState<string | null>(null)
   return (
     <AppShell>
       <div className='mx-auto max-w-[1500px] p-4 md:p-[34px]'>
@@ -32,6 +37,7 @@ export default function PortfolioPage() {
                   <TableHead>Avg. entry</TableHead>
                   <TableHead>Market value</TableHead>
                   <TableHead>P&amp;L</TableHead>
+                  <TableHead>Buy, Sell, or Hold</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -44,6 +50,7 @@ export default function PortfolioPage() {
                     <TableCell>{money(position.average_entry_price)}</TableCell>
                     <TableCell>{money(position.market_value)}</TableCell>
                     <TableCell className={Number(position.unrealized_pl) >= 0 ? 'text-[#4ade80]' : 'text-[#fb7185]'}>{money(position.unrealized_pl)}</TableCell>
+                    <TableCell><Button type='button' size='sm' variant='secondary' onClick={() => setResearchSymbol(position.symbol)}>Analyze</Button></TableCell>
                   </TableRow>
                 ))}
               </TableBody>
@@ -56,6 +63,15 @@ export default function PortfolioPage() {
             </div>
           )}
         </section>
+        <Dialog open={researchSymbol !== null} onOpenChange={(open) => { if (!open) setResearchSymbol(null) }}>
+          <DialogContent className='max-w-2xl'>
+            <DialogHeader>
+              <DialogTitle>Buy, Sell, or Hold: {researchSymbol}</DialogTitle>
+              <DialogDescription>Run TradingAgents with your current position, then open the full report. Research does not place an order.</DialogDescription>
+            </DialogHeader>
+            {researchSymbol && <Phase5Panel key={researchSymbol} symbol={researchSymbol} includePosition />}
+          </DialogContent>
+        </Dialog>
       </div>
     </AppShell>
   )

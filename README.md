@@ -64,6 +64,37 @@ npm run dev
 
 Open <http://localhost:3000>. API documentation is at <http://localhost:8000/docs>.
 
+### Optional TradingAgents research reports
+
+After choosing a ticker on Markets, the Generate report dialog runs the installed TradingAgents Python package with OpenAI, Ollama, or LM Studio. TradingAgents provides the research and cites its data sources. This flow is separate from QuantEdge's simulated advisory data and cannot submit orders. OpenAI provider calls may incur charges. QuantEdge simulation works without this setup.
+
+Install the backend requirements, including TradingAgents v0.7.1, into the backend virtual environment. Set `OPENAI_API_KEY` in `backend/.env` or the backend process environment. For example, in PowerShell:
+
+```powershell
+cd backend
+.venv\Scripts\Activate.ps1
+$env:PYTHONIOENCODING = "utf-8"
+$env:OPENAI_API_KEY = "your-openai-key"
+python -m uvicorn app.main:app --reload
+```
+
+The server uses `TRADINGAGENTS_OPENAI_MODEL`, defaulting to `openai/gpt-4.1`. For local research, start a model server on the **backend host**, then set its served model ID in `backend/.env`:
+
+```text
+# Ollama: pull and serve the named model first.
+TRADINGAGENTS_OLLAMA_MODEL=your-ollama-model
+TRADINGAGENTS_OLLAMA_BASE_URL=http://localhost:11434/v1
+
+# LM Studio: load a model and start its Developer API server first.
+TRADINGAGENTS_LM_STUDIO_MODEL=your-lm-studio-model-id
+TRADINGAGENTS_LM_STUDIO_BASE_URL=http://localhost:1234/v1
+```
+
+Choose the matching provider in Generate Report. View Reports beside it opens Research History, with each completed report expandable beneath its history row. Local models need to support tool calling for TradingAgents research. The backend owns these endpoints; browsers cannot supply a URL. Market, news, and fundamentals data may still come from external TradingAgents data vendors. The backend isolates TradingAgents cache and memory per QuantEdge user under `~/.quantedge/research`. Research runs as a user-owned background job: the Generate Report dialog closes after submission, and completed reports remain available after navigating away or refreshing. Job metadata and reports are stored in QuantEdge's database. An interrupted job becomes failed after its runtime limit; it is never automatically retried.
+The report shows a Buy, Hold, or Sell verdict above its sections. TradingAgents' original five-tier rating remains in the Decision section: Overweight is summarized as Buy and Underweight as Sell. An unreadable rating displays Do Not Buy, never Hold.
+
+The TradingAgents Python package is pinned to v0.7.1 in `backend/requirements.txt`. Its dependencies require the updated Pydantic pin in `backend/pyproject.toml`. The newer npm CLI does not support native Windows, and this backend integration does not require it.
+
 When opening the frontend over LAN, leave `NEXT_PUBLIC_API_URL` blank so the browser automatically uses the backend on the same host (for example, `192.168.1.9:8000`). This keeps authentication cookies on the same host. If you set the variable manually, use the LAN backend URL rather than `localhost`.
 
 On first use, choose **Create local owner** on the sign-in screen. The one-time bootstrap endpoint closes after the first administrator is provisioned. Alternatively, set `BOOTSTRAP_ADMIN_EMAIL` and a strong `BOOTSTRAP_ADMIN_PASSWORD` before the first backend start.

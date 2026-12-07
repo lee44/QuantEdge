@@ -2,10 +2,34 @@
 import { useEffect, useState } from 'react'
 import { AppShell } from '@/components/app-shell'
 import { MarketBrowser } from '@/components/market-browser'
+
+/**
+ * Restore the last market ticker and render the Markets workspace.
+ *
+ * Returns:
+ *   The Markets page with its selected ticker.
+ */
 export default function MarketsPage() {
   const [query, setQuery] = useState('')
   const [selectedSymbol, setSelectedSymbol] = useState<string | null>(null)
-  useEffect(() => setQuery(new URLSearchParams(window.location.search).get('symbol') ?? ''), [])
+  useEffect(() => {
+    const stored = new URLSearchParams(window.location.search).get('symbol') ?? window.sessionStorage.getItem('quantedge:last-market-symbol')
+    if (stored && /^[A-Za-z0-9][A-Za-z0-9.\-]{0,19}$/.test(stored)) {
+      setQuery(stored.toUpperCase())
+      setSelectedSymbol(stored.toUpperCase())
+    }
+  }, [])
+  /**
+   * Remember the selected ticker so an active research job is easy to reopen.
+   *
+   * Args:
+   *   symbol: Selected market ticker.
+   */
+  const selectSymbol = (symbol: string) => {
+    setSelectedSymbol(symbol)
+    window.sessionStorage.setItem('quantedge:last-market-symbol', symbol)
+    window.history.replaceState(null, '', `/markets?symbol=${encodeURIComponent(symbol)}`)
+  }
   return (
     <AppShell>
       <div className={`mx-auto max-w-[1500px] px-4 py-8 transition-all duration-500 md:px-[34px] md:py-12 ${selectedSymbol ? 'min-h-0' : 'flex min-h-[calc(100vh-5rem)] flex-col justify-center'}`}>
@@ -19,7 +43,7 @@ export default function MarketsPage() {
         </header>}
 
         <div className='animate-in fade-in slide-in-from-bottom-2 duration-500'>
-          <MarketBrowser query={query} onQueryChange={setQuery} onSelectSymbol={setSelectedSymbol} selectedSymbol={selectedSymbol} />
+          <MarketBrowser query={query} onQueryChange={setQuery} onSelectSymbol={selectSymbol} selectedSymbol={selectedSymbol} />
         </div>
       </div>
     </AppShell>

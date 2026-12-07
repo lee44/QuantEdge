@@ -3,6 +3,7 @@ from pathlib import Path
 from typing import Literal
 
 from pydantic import Field, field_validator
+from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 DEFAULT_MARKET_DATA_PATH = Path(__file__).resolve().parents[3] / "market_data" / "stocks_bars_1m.parquet"
@@ -32,6 +33,13 @@ class Settings(BaseSettings):
     redis_url: str | None = None
     alpaca_api_key: str | None = None
     alpaca_secret_key: str | None = None
+    openai_api_key: SecretStr | None = None
+    tauric_api_key: SecretStr | None = None
+    tradingagents_openai_model: str = "openai/gpt-4.1"
+    tradingagents_ollama_model: str | None = None
+    tradingagents_ollama_base_url: str = "http://localhost:11434/v1"
+    tradingagents_lm_studio_model: str | None = None
+    tradingagents_lm_studio_base_url: str = "http://localhost:1234/v1"
     huggingface_market_data_path: str | None = str(DEFAULT_MARKET_DATA_PATH)
 
     @field_validator("cors_origins", mode="before")

@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { ArrowLeft, BarChart3, ChevronDown, ChevronRight, ChevronUp, Expand, FlaskConical, Info, Minimize2, Play, Plus, Trash2 } from 'lucide-react'
+import { ArrowLeft, ChevronsLeft, ChevronsRight, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Expand, FlaskConical, Info, Minimize2, Play, Plus, Trash2 } from 'lucide-react'
 import { AppShell } from '@/components/app-shell'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -215,6 +215,11 @@ function PeriodPairs({ fastPeriods, slowPeriods, onChange }: { fastPeriods: stri
   )
 }
 
+/** Render simulation history and the new simulation and results dialogs.
+ *
+ * Returns:
+ *   The simulations page.
+ */
 export default function SimulationsPage() {
   const [open, setOpen] = useState(false)
   const [step, setStep] = useState<1 | 2>(1)
@@ -227,7 +232,6 @@ export default function SimulationsPage() {
   const [endDate, setEndDate] = useState('2026-07-07')
   const [fastPeriods, setFastPeriods] = useState(['3', '5', '8'])
   const [slowPeriods, setSlowPeriods] = useState(['15', '20', '30'])
-  const [message, setMessage] = useState('')
   const [simulation, setSimulation] = useState<SimulationRun | null>(null)
   const [simulationHistory, setSimulationHistory] = useState<SimulationSummary[]>([])
   const [expandedResults, setExpandedResults] = useState<Set<string>>(new Set())
@@ -235,6 +239,7 @@ export default function SimulationsPage() {
   const [resultsDialogFullscreen, setResultsDialogFullscreen] = useState(false)
   const [hoveredTrade, setHoveredTrade] = useState<{ key: string; index: number; x: number; y: number } | null>(null)
   const [chartDayOffsets, setChartDayOffsets] = useState<Record<string, number>>({})
+  const [tradePages, setTradePages] = useState<Record<string, number>>({})
   const [running, setRunning] = useState(false)
   const [error, setError] = useState('')
   const [restoring, setRestoring] = useState(true)
@@ -304,7 +309,6 @@ export default function SimulationsPage() {
   function startNewSimulation() {
     setDraftStrategy(strategy)
     setStep(strategy ? 2 : 1)
-    setMessage('')
     setError('')
     setOpen(true)
   }
@@ -401,7 +405,6 @@ export default function SimulationsPage() {
           ...current.filter((item) => item.id !== pendingId && item.id !== result.id),
         ])
         setSimulationName(result.name)
-        setMessage(`Completed ${result.results.length} held-out configurations for ${requestSymbols.join(', ')}.`)
       })
       .catch((cause) => {
         setSimulationHistory((current) => current.map((item) => (item.id === pendingId ? { ...item, status: 'failed' } : item)))
@@ -423,87 +426,18 @@ export default function SimulationsPage() {
           }
         />
 
-        {!simulation && strategy && (
-          <Card className='mb-[13px]'>
-            <CardContent className='flex items-center justify-between gap-4'>
-              <div>
-                <span className='text-xs font-extrabold tracking-[1.8px] text-[#38d6c7]'>SELECTED STRATEGY</span>
-                <h2 className='my-1 text-[15px] font-semibold'>{strategy[1]}</h2>
-                <p className='text-xs text-[#7f91a5]'>{strategy[2]}</p>
-              </div>
-              <Button variant='secondary' onClick={startNewSimulation}>
-                Change strategy
-              </Button>
-            </CardContent>
-          </Card>
-        )}
-
-        <div className={simulation ? '' : 'grid gap-[13px] lg:grid-cols-2'}>
-          {!simulation && (
-            <Card>
-              <CardHeader>
-                <SectionHeading eyebrow='EXPERIMENT DESIGN' title={strategy ? `Configure ${strategy[1]}` : 'Choose a strategy to begin'} action={<BarChart3 />} />
-              </CardHeader>
-              <CardContent>
-                {strategy ? (
-                  <>
-                    {dateRangeWarning && (
-                      <div className='mb-4 rounded-md border border-[#d7a84b66] bg-[#2a2112] p-3 text-xs leading-5 text-[#f2d28c]'>
-                        Large or unbounded date ranges can take a while because the full historical range will be processed.
-                      </div>
-                    )}
-                    <label className={fieldLabelClass}>
-                      Symbols
-                      <SymbolInput value={symbols} symbols={availableSymbols} multiple={allowsMultipleSymbols} onChange={setSymbols} />
-                    </label>
-                    <div className='grid gap-4 sm:grid-cols-2'>
-                      <label className={fieldLabelClass}>
-                        Start date
-                        <Input type='date' className='mt-2' value={startDate} onChange={(event) => setStartDate(event.target.value)} />
-                      </label>
-                      <label className={fieldLabelClass}>
-                        End date
-                        <Input type='date' className='mt-2' value={endDate} onChange={(event) => setEndDate(event.target.value)} />
-                      </label>
-                    </div>
-                    <PeriodPairs
-                      fastPeriods={fastPeriods}
-                      slowPeriods={slowPeriods}
-                      onChange={(fast, slow) => {
-                        setFastPeriods(fast)
-                        setSlowPeriods(slow)
-                      }}
-                    />
-                    <Button className='w-full' disabled={running} onClick={runSimulation}>
-                      <Play /> {running ? 'Running simulation…' : 'Run simulation'}
-                    </Button>
-                    {message && <div className='my-2 rounded-md border border-[#38d6c744] bg-[#102421] p-3 text-xs text-[#b9fff7]'>{message}</div>}
-                    {error && <div className='my-2 rounded-md border border-[#f07f7f66] bg-[#2a1518] p-3 text-xs text-[#ffb5b5]'>{error}</div>}
-                  </>
-                ) : (
-                  <div className={emptyStateClass}>
-                    <FlaskConical />
-                    <strong className='text-[#a8b7c5]'>Start by choosing a strategy</strong>
-                    <span className='text-xs'>Select the technique you want to test and configure its parameters.</span>
-                    <Button size='sm' onClick={startNewSimulation}>
-                      Choose strategy <ChevronRight />
-                    </Button>
-                  </div>
-                )}
-              </CardContent>
-            </Card>
-          )}
+        <div>
           <Card>
             <CardHeader>
               <SectionHeading eyebrow='SIMULATION HISTORY' title='All experiments' />
             </CardHeader>
             <CardContent>
+              {error && <div role='alert' className='mb-3 rounded-md border border-[#f07f7f66] bg-[#2a1518] p-3 text-xs text-[#ffb5b5]'>{error}</div>}
               {restoring ? (
                 <div className='text-xs text-[#7f91a5]'>Loading simulation history…</div>
               ) : simulationHistory.length ? (
                 <div className='space-y-2'>
                   {simulationHistory.map((item) => {
-                    const selected = simulation?.id === item.id
                     const isRunning = item.status === 'running'
                     const isFailed = item.status === 'failed'
                     return (
@@ -597,6 +531,12 @@ export default function SimulationsPage() {
                         const timestamp = new Date(trade.timestamp).getTime()
                         return timestamp >= chartWindowStart && timestamp < chartWindowEnd
                       })
+                    const tradesPerPage = 10
+                    const tradePageCount = Math.max(1, Math.ceil(chartTrades.length / tradesPerPage))
+                    const tradePage = Math.min(tradePages[resultKey] ?? 0, tradePageCount - 1)
+                    const firstVisiblePage = Math.max(0, Math.min(tradePage - 2, tradePageCount - 5))
+                    const pageNumbers = Array.from({ length: Math.min(5, tradePageCount) }, (_, index) => firstVisiblePage + index)
+                    const visibleTrades = chartTrades.slice(tradePage * tradesPerPage, (tradePage + 1) * tradesPerPage)
                     const chartMinPrice = chartTrades.length ? Math.min(...chartTrades.map(({ price }) => price)) : 0
                     const chartMaxPrice = chartTrades.length ? Math.max(...chartTrades.map(({ price }) => price)) : 1
                     const chartPriceRange = Math.max(chartMaxPrice - chartMinPrice, chartMaxPrice * 0.002, 0.01)
@@ -684,11 +624,11 @@ export default function SimulationsPage() {
                                     </div>
                                       {maxChartDayOffset > 0 && (
                                         <div className='mb-3 flex items-center justify-between gap-2 text-[11px] text-[#7f91a5]'>
-                                          <Button type='button' size='icon' variant='ghost' className='size-7' aria-label='Previous day' title='Previous day' disabled={chartDayOffset === 0} onClick={() => { setChartDayOffsets((current) => ({ ...current, [resultKey]: chartDayOffset - 1 })); setHoveredTrade(null) }}>
+                                          <Button type='button' size='icon' variant='ghost' className='size-7' aria-label='Previous day' title='Previous day' disabled={chartDayOffset === 0} onClick={() => { setChartDayOffsets((current) => ({ ...current, [resultKey]: chartDayOffset - 1 })); setTradePages((current) => ({ ...current, [resultKey]: 0 })); setHoveredTrade(null) }}>
                                             <ArrowLeft />
                                           </Button>
                                           <span className='text-[#b9c8d5]'>{new Date(chartWindowStart).toISOString().slice(0, 10)}</span>
-                                          <Button type='button' size='icon' variant='ghost' className='size-7' aria-label='Next day' title='Next day' disabled={chartDayOffset >= maxChartDayOffset} onClick={() => { setChartDayOffsets((current) => ({ ...current, [resultKey]: chartDayOffset + 1 })); setHoveredTrade(null) }}>
+                                          <Button type='button' size='icon' variant='ghost' className='size-7' aria-label='Next day' title='Next day' disabled={chartDayOffset >= maxChartDayOffset} onClick={() => { setChartDayOffsets((current) => ({ ...current, [resultKey]: chartDayOffset + 1 })); setTradePages((current) => ({ ...current, [resultKey]: 0 })); setHoveredTrade(null) }}>
                                             <ArrowLeft className='rotate-180' />
                                           </Button>
                                         </div>
@@ -810,7 +750,7 @@ export default function SimulationsPage() {
                                             <td colSpan={5} className='px-3 py-4 text-center text-[#647587]'>No trades in the selected window.</td>
                                           </tr>
                                         )}
-                                        {chartTrades.map(({ trade, index }) => (
+                                        {visibleTrades.map(({ trade, index }) => (
                                           <tr key={`${trade.timestamp}-${index}`} className='border-b border-[#1d2a38] last:border-0'>
                                             <td className={`px-3 py-2 font-semibold ${trade.side === 'BUY' ? 'text-[#38d6c7]' : 'text-[#f2a6a6]'}`}>{trade.side}</td>
                                             <td className='px-3 py-2 text-[#b9c8d5]'>{trade.quantity}</td>
@@ -822,6 +762,20 @@ export default function SimulationsPage() {
                                       </tbody>
                                     </table>
                                   </div>
+                                  {chartTrades.length > tradesPerPage && (
+                                    <div className='grid grid-cols-1 items-center gap-2 text-[11px] text-[#7f91a5] sm:grid-cols-[1fr_auto_1fr]'>
+                                      <nav aria-label={`Trade pages for ${item.fast_period}/${item.slow_period}`} className='flex items-center justify-self-center gap-1 sm:col-start-2'>
+                                        <Button type='button' size='icon' variant='outline' className='size-7' aria-label='First trade page' disabled={tradePage === 0} onClick={() => setTradePages((current) => ({ ...current, [resultKey]: 0 }))}><ChevronsLeft /></Button>
+                                        <Button type='button' size='icon' variant='outline' className='size-7' aria-label='Previous trade page' disabled={tradePage === 0} onClick={() => setTradePages((current) => ({ ...current, [resultKey]: tradePage - 1 }))}><ChevronLeft /></Button>
+                                        {pageNumbers.map((pageNumber) => (
+                                          <Button key={pageNumber} type='button' size='icon' variant={pageNumber === tradePage ? 'default' : 'outline'} className='size-7' aria-label={`Trade page ${pageNumber + 1}`} aria-current={pageNumber === tradePage ? 'page' : undefined} onClick={() => setTradePages((current) => ({ ...current, [resultKey]: pageNumber }))}>{pageNumber + 1}</Button>
+                                        ))}
+                                        <Button type='button' size='icon' variant='outline' className='size-7' aria-label='Next trade page' disabled={tradePage >= tradePageCount - 1} onClick={() => setTradePages((current) => ({ ...current, [resultKey]: tradePage + 1 }))}><ChevronRight /></Button>
+                                        <Button type='button' size='icon' variant='outline' className='size-7' aria-label='Last trade page' disabled={tradePage >= tradePageCount - 1} onClick={() => setTradePages((current) => ({ ...current, [resultKey]: tradePageCount - 1 }))}><ChevronsRight /></Button>
+                                      </nav>
+                                      <span className='justify-self-end sm:col-start-3'>Showing {tradePage * tradesPerPage + 1}–{Math.min((tradePage + 1) * tradesPerPage, chartTrades.length)} of {chartTrades.length} trades</span>
+                                    </div>
+                                  )}
                                 </div>
                               ) : (
                                 <span className='text-[#7f91a5]'>No trades were generated.</span>
