@@ -2,7 +2,7 @@
 
 from unittest.mock import patch
 
-from app.services.alpaca_market import alpaca_bars, alpaca_quote, alpaca_snapshot
+from app.services.alpaca_market import alpaca_bars, alpaca_intraday_bars, alpaca_quote, alpaca_snapshot
 
 
 def test_alpaca_quote_reads_iex_bid_and_ask() -> None:
@@ -19,6 +19,7 @@ def test_alpaca_bars_returns_recent_daily_bars_in_chart_order() -> None:
         assert [bar["c"] for bar in alpaca_bars("AAPL", "key", "secret")] == [101, 102]
     assert "sort=desc" in get.call_args.args[0]
     assert "feed=iex" in get.call_args.args[0]
+    assert "limit=400" in get.call_args.args[0]
 
 
 def test_alpaca_snapshot_preserves_all_sections() -> None:
@@ -27,3 +28,15 @@ def test_alpaca_snapshot_preserves_all_sections() -> None:
     with patch("app.services.alpaca_market._get", return_value=response) as get:
         assert alpaca_snapshot("AAPL", "key", "secret") == response
     assert get.call_args.args == ("/v2/stocks/AAPL/snapshot?feed=iex", "key", "secret")
+
+
+def test_alpaca_intraday_bars_use_iex_and_short_period_timeframes() -> None:
+    """Keep intraday history provider-sourced and chronological."""
+    response = {"bars": [{"t": "2026-12-07T15:15:00Z", "c": 102}, {"t": "2026-12-07T15:00:00Z", "c": 101}]}
+    with patch("app.services.alpaca_market._get", return_value=response) as get:
+        for period, timeframe in (("today", "1Min"), ("7d", "15Min")):
+            assert [bar["c"] for bar in alpaca_intraday_bars("AAPL", period, "key", "secret")] == [101, 102]
+            path = get.call_args.args[0]
+            assert f"timeframe={timeframe}" in path
+            assert "feed=iex" in path
+            assert "limit=1000" in path

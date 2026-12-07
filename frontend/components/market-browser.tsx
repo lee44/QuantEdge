@@ -30,7 +30,7 @@ type MarketBrowserProps = {
 export function MarketBrowser({ query, onQueryChange, onSelectSymbol, selectedSymbol }: MarketBrowserProps) {
   const [selectedAsset, setSelectedAsset] = useState<{ symbol: string; name: string } | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
-  const [suggestionsOpen, setSuggestionsOpen] = useState(true)
+  const [suggestionsOpen, setSuggestionsOpen] = useState(false)
   const [activeSuggestion, setActiveSuggestion] = useState(0)
   useEffect(() => {
     if (selectedSymbol) {
@@ -92,7 +92,9 @@ export function MarketBrowser({ query, onQueryChange, onSelectSymbol, selectedSy
                   role='combobox'
                   placeholder='Search ticker or company'
                   value={query}
-                  onFocus={() => setSuggestionsOpen(true)}
+                  onFocus={() => {
+                    if (!selectedSymbol || normalizedQuery !== selectedSymbol) setSuggestionsOpen(true)
+                  }}
                   onChange={(event) => {
                     if (!selectedSymbol) setSelectedAsset(null)
                     setActiveSuggestion(0)

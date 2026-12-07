@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 from app.api.router import TradingAgentsRequest, get_tradingagents_report, list_tradingagents_reports, tradingagents_report
 from app.database import create_database_engine, create_session_factory
-from app.models import Base, ResearchJobRecord, UserRecord
+from app.models import Base, PortfolioResearchJobRecord, ResearchJobRecord, UserRecord
 from app.services.auth import AuthenticatedUser
 from app.services import research_jobs
 from app.domain import Account, Position
@@ -120,8 +120,38 @@ def test_portfolio_research_uses_authenticated_account_position(job_context):
     request = SimpleNamespace(app=SimpleNamespace(state=state))
     tasks = BackgroundTasks()
     payload = TradingAgentsRequest(symbol="aapl", provider="lm_studio", analysis_date=date(2026, 12, 4), include_position=True)
-    asyncio.run(tradingagents_report(payload, request, tasks, owner, None))
+    queued = asyncio.run(tradingagents_report(payload, request, tasks, owner, None))
     snapshot = tasks.tasks[0].args[2][-1]
     assert snapshot["positions"] == [{"ticker": "AAPL", "quantity": "2", "average_price": "100"}]
     assert snapshot["unrealized_pl"] == "20.00"
     assert snapshot["quote_source"] == "SIMULATED"
+    assert queued["scope"] == "portfolio"
+    with factory() as session:
+        assert session.get(PortfolioResearchJobRecord, queued["id"]) is not None
+        assert session.get(ResearchJobRecord, queued["id"]) is None
+
+
+def test_portfolio_and_markets_research_histories_are_separate(job_context):
+    """Keep report lists and detail lookups scoped to their source page.
+
+    Args:
+        job_context: Temporary research database and users.
+    """
+    factory, owner, other = job_context
+    markets, _ = research_jobs.create_job(factory, owner.id, "AAPL", date(2026, 12, 4), "lm_studio")
+    portfolio, _ = research_jobs.create_job(factory, owner.id, "AAPL", date(2026, 12, 4),
+                                            "lm_studio", PortfolioResearchJobRecord)
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(session_factory=factory)))
+    market_list = asyncio.run(list_tradingagents_reports(request, "AAPL", owner))
+    portfolio_list = asyncio.run(list_tradingagents_reports(request, "AAPL", owner, True))
+    assert [item["id"] for item in market_list] == [markets.id]
+    assert [item["id"] for item in portfolio_list] == [portfolio.id]
+    assert market_list[0]["scope"] == "markets"
+    assert portfolio_list[0]["scope"] == "portfolio"
+    assert asyncio.run(get_tradingagents_report(portfolio.id, request, owner, True))["id"] == portfolio.id
+    with pytest.raises(HTTPException) as wrong_scope:
+        asyncio.run(get_tradingagents_report(markets.id, request, owner, True))
+    assert wrong_scope.value.status_code == 404
+    with pytest.raises(HTTPException) as wrong_user:
+        asyncio.run(get_tradingagents_report(portfolio.id, request, other, True))
+    assert wrong_user.value.status_code == 404

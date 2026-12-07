@@ -78,23 +78,23 @@ export function Phase5Panel({ symbol, includePosition = false }: { symbol: strin
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null)
   const queryClient = useQueryClient()
   const jobs = useQuery({
-    queryKey: ['research-jobs', symbol],
-    queryFn: () => api.tradingAgentsJobs(symbol),
+    queryKey: ['research-jobs', symbol, includePosition],
+    queryFn: () => api.tradingAgentsJobs(symbol, includePosition),
     refetchInterval: (query) => query.state.data?.some((job) => job.status === 'QUEUED' || job.status === 'RUNNING') ? 3000 : false,
   })
   const selectedJob = useQuery({
-    queryKey: ['research-job', selectedJobId],
-    queryFn: () => api.tradingAgentsJob(selectedJobId!),
+    queryKey: ['research-job', selectedJobId, includePosition],
+    queryFn: () => api.tradingAgentsJob(selectedJobId!, includePosition),
     enabled: selectedJobId !== null,
     refetchInterval: (query) => query.state.data?.status === 'QUEUED' || query.state.data?.status === 'RUNNING' ? 3000 : false,
   })
   const start = useMutation({
     mutationFn: () => api.startTradingAgentsResearch(symbol, provider, includePosition),
     onSuccess: (job) => {
-      queryClient.setQueryData<ResearchJob[]>(['research-jobs', symbol], (current) => [job, ...(current ?? []).filter((item) => item.id !== job.id)])
+      queryClient.setQueryData<ResearchJob[]>(['research-jobs', symbol, includePosition], (current) => [job, ...(current ?? []).filter((item) => item.id !== job.id)])
       setSelectedJobId(null)
       setGenerateOpen(false)
-      void queryClient.invalidateQueries({ queryKey: ['research-jobs', symbol] })
+      void queryClient.invalidateQueries({ queryKey: ['research-jobs', symbol, includePosition] })
     },
   })
   const latest = jobs.data?.[0]
@@ -140,8 +140,8 @@ export function Phase5Panel({ symbol, includePosition = false }: { symbol: strin
         </DialogTrigger>
         <DialogContent className='max-w-4xl'>
           <DialogHeader>
-            <DialogTitle>Research reports for {symbol}</DialogTitle>
-            <DialogDescription>Completed reports and the status of any research in progress.</DialogDescription>
+            <DialogTitle>{includePosition ? 'Portfolio reports' : 'Research reports'} for {symbol}</DialogTitle>
+            <DialogDescription>{includePosition ? 'Position-aware reports and the status of any research in progress.' : 'Completed reports and the status of any research in progress.'}</DialogDescription>
           </DialogHeader>
         {jobs.isError && <p role='alert' className='mt-3 text-sm text-[#fb7185]'>{jobs.error.message}</p>}
         {jobs.isLoading && <p className='mt-3 text-sm text-[#8da0b3]'>Loading reports…</p>}

@@ -1,6 +1,7 @@
 import type { AssetMarket, AlpacaFields } from '@/lib/api'
 import { Card, CardContent, CardHeader } from '@/components/ui/card'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { MarketChart } from '@/components/market-chart'
 
 type MarketAssetDetailProps = {
   symbol: string
@@ -96,10 +97,6 @@ export function MarketAssetDetail({ symbol, name, data, error, loading }: Market
   const previousClose = numberField(previous, 'c')
   const change = last !== undefined && previousClose ? last - previousClose : undefined
   const changePercent = change !== undefined && previousClose ? change / previousClose * 100 : undefined
-  const closes = (data?.bars ?? []).map((bar) => numberField(bar, 'c')).filter((value): value is number => value !== undefined)
-  const min = Math.min(...closes)
-  const range = Math.max(...closes) - min || 1
-  const points = closes.map((close, index) => `${index / Math.max(closes.length - 1, 1) * 100},${40 - (close - min) / range * 36}`).join(' ')
   const barKeys = Array.from(new Set((data?.bars ?? []).flatMap((bar) => Object.keys(bar))))
 
   return (
@@ -137,8 +134,7 @@ export function MarketAssetDetail({ symbol, name, data, error, loading }: Market
 
       {data && <>
         <section className='rounded-lg border border-[#1a2937] bg-[#0a1119] p-4'>
-          <div className='mb-3 flex flex-wrap items-baseline justify-between gap-2'><h3 className='font-semibold text-[#dce6ee]'>Recent daily closes</h3><span className='text-xs text-[#7f91a5]'>{data.bars.length} IEX daily bars · oldest to newest</span></div>
-          {closes.length > 1 ? <svg className='h-40 w-full overflow-visible' viewBox='0 0 100 42' preserveAspectRatio='none' role='img' aria-label={`${symbol} recent daily close chart`}><polyline className='fill-none stroke-[#38d6c7] [stroke-width:1.5] [vector-effect:non-scaling-stroke]' points={points} /></svg> : <p className='text-sm text-[#7f91a5]'>Not enough daily bars for a chart.</p>}
+          <MarketChart key={symbol} symbol={symbol} bars={data.bars} />
         </section>
         <FieldSection title='Asset profile and trading eligibility' fields={data.asset} />
         <div className='grid gap-4 xl:grid-cols-2'>

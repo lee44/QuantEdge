@@ -26,6 +26,7 @@ export type Assets = { symbols: string[] };
 export type AssetSearch = { assets: Array<{ symbol: string; name: string }> };
 export type AlpacaFields = Record<string, unknown>;
 export type AssetMarket = { symbol: string; source: string; asset: AlpacaFields; snapshot: AlpacaFields; bars: AlpacaFields[] };
+export type AssetIntraday = { symbol: string; period: 'today' | '7d'; source: string; bars: AlpacaFields[] };
 export type Bar = { symbol: string; timestamp: string; open: string; high: string; low: string; close: string; volume: number; source: string };
 export type WatchlistItem = { symbol: string; created_at: string };
 export type Order = {
@@ -50,7 +51,7 @@ export type Bot = { id: string; name: string; strategy_id: string; symbol: strin
 export type SimulationSummary = { id: string; name: string; strategy_id: string; created_at: string; dataset_path: string; configuration_count: number; start_date?: string | null; end_date?: string | null };
 export type ResearchProvider = 'openai' | 'ollama' | 'lm_studio';
 export type ResearchReport = { symbol: string; analysis_date: string; generated_at: string; rating: string; verdict: 'Buy' | 'Hold' | 'Sell' | null; provider: ResearchProvider; data_source: string; model: string; sections: Record<string, string>; position_context?: { positions: Array<{ ticker: string; quantity: string; average_price: string }>; unrealized_pl: string; quote_source: string; captured_at: string } | null; disclaimer: string };
-export type ResearchJob = { id: string; symbol: string; analysis_date: string; provider: ResearchProvider; status: 'QUEUED' | 'RUNNING' | 'SUCCEEDED' | 'FAILED'; error: string | null; created_at: string; updated_at: string; report?: ResearchReport };
+export type ResearchJob = { id: string; symbol: string; analysis_date: string; provider: ResearchProvider; scope: 'markets' | 'portfolio'; status: 'QUEUED' | 'RUNNING' | 'SUCCEEDED' | 'FAILED'; error: string | null; created_at: string; updated_at: string; report?: ResearchReport };
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const csrf = typeof document === "undefined"
@@ -92,6 +93,7 @@ export const api = {
   assets: () => request<Assets>("/assets"),
   searchAssets: (query: string) => request<AssetSearch>(`/assets/search?q=${encodeURIComponent(query)}`),
   assetMarket: (symbol: string) => request<AssetMarket>(`/assets/${encodeURIComponent(symbol)}/market`),
+  assetIntraday: (symbol: string, period: 'today' | '7d') => request<AssetIntraday>(`/assets/${encodeURIComponent(symbol)}/market/intraday?period=${period}`),
   quote: (symbol: string) => request<Quote>(`/quotes/${symbol}`),
   bars: (symbol: string, limit = 30) => request<Bar[]>(`/bars/${symbol}?limit=${limit}`),
   watchlist: () => request<WatchlistItem[]>("/watchlist"),
@@ -109,8 +111,8 @@ export const api = {
   screener: () => request<ScreenerRow[]>("/screener"),
   advisory: (symbol: string) => request<{ analysis: { action: string; reason: string; disclaimer: string } }>(`/advisory/${symbol}`),
   startTradingAgentsResearch: (symbol: string, provider: ResearchProvider, includePosition = false) => request<ResearchJob>("/research/tradingagents", { method: "POST", body: JSON.stringify({ symbol, provider, include_position: includePosition }) }),
-  tradingAgentsJobs: (symbol: string) => request<ResearchJob[]>(`/research/tradingagents?symbol=${encodeURIComponent(symbol)}`),
-  tradingAgentsJob: (id: string) => request<ResearchJob>(`/research/tradingagents/${encodeURIComponent(id)}`),
+  tradingAgentsJobs: (symbol: string, includePosition = false) => request<ResearchJob[]>(`/research/tradingagents?symbol=${encodeURIComponent(symbol)}&include_position=${includePosition}`),
+  tradingAgentsJob: (id: string, includePosition = false) => request<ResearchJob>(`/research/tradingagents/${encodeURIComponent(id)}?include_position=${includePosition}`),
   notifications: () => request<Array<{ id: string; type: string; message: string; created_at: string; read: boolean }>>("/notifications"),
   audit: () => request<Array<{ id: string; event_type: string; resource_id: string | null; detail: string | null; created_at: string }>>("/audit"),
   performance: () => request<{ starting_equity: string; current_equity: string; return_percent: string }>("/performance"),

@@ -4,16 +4,18 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, date, datetime, timedelta
-from typing import Any
+from typing import Any, cast
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.models import ResearchJobRecord
+from app.models import PortfolioResearchJobRecord, ResearchJobRecord
 from app.services.tradingagents_research import ResearchProvider, ResearchUnavailable, run_research
 
 ACTIVE_STATUSES = ("QUEUED", "RUNNING")
+JobRecord = ResearchJobRecord | PortfolioResearchJobRecord
+JobModel = type[ResearchJobRecord] | type[PortfolioResearchJobRecord]
 
 
 def _utc_iso(value: datetime) -> str:
@@ -28,7 +30,7 @@ def _utc_iso(value: datetime) -> str:
     return (value if value.tzinfo else value.replace(tzinfo=UTC)).isoformat()
 
 
-def job_view(record: ResearchJobRecord, include_report: bool = False) -> dict[str, Any]:
+def job_view(record: JobRecord, include_report: bool = False) -> dict[str, Any]:
     """Serialize one job without exposing another account's state.
 
     Args:
@@ -43,6 +45,7 @@ def job_view(record: ResearchJobRecord, include_report: bool = False) -> dict[st
         "symbol": record.symbol,
         "analysis_date": record.analysis_date,
         "provider": record.provider,
+        "scope": "portfolio" if isinstance(record, PortfolioResearchJobRecord) else "markets",
         "status": record.status,
         "error": record.error,
         "created_at": _utc_iso(record.created_at),
@@ -54,7 +57,8 @@ def job_view(record: ResearchJobRecord, include_report: bool = False) -> dict[st
 
 
 def create_job(factory: sessionmaker[Session], user_id: str, symbol: str,
-               analysis_date: date, provider: ResearchProvider) -> tuple[ResearchJobRecord, bool]:
+               analysis_date: date, provider: ResearchProvider,
+               model: JobModel = ResearchJobRecord) -> tuple[JobRecord, bool]:
     """Create a job or reuse an active equivalent to avoid duplicate provider calls.
 
     Args:
@@ -63,49 +67,52 @@ def create_job(factory: sessionmaker[Session], user_id: str, symbol: str,
         symbol: Validated ticker.
         analysis_date: Requested research date.
         provider: Selected model provider.
+        model: Research table for the requested report scope.
 
     Returns:
         Job record and whether it was newly created.
     """
     active_query = (
-        select(ResearchJobRecord)
-        .where(ResearchJobRecord.user_id == user_id,
-               ResearchJobRecord.symbol == symbol,
-               ResearchJobRecord.analysis_date == analysis_date.isoformat(),
-               ResearchJobRecord.provider == provider,
-               ResearchJobRecord.status.in_(ACTIVE_STATUSES))
-        .order_by(ResearchJobRecord.created_at.desc())
+        select(model)
+        .where(model.user_id == user_id,
+               model.symbol == symbol,
+               model.analysis_date == analysis_date.isoformat(),
+               model.provider == provider,
+               model.status.in_(ACTIVE_STATUSES))
+        .order_by(model.created_at.desc())
     )
     try:
         with factory.begin() as session:
-            existing = session.scalar(active_query)
+            existing = cast(JobRecord | None, session.scalar(active_query))
             if existing is not None:
                 return existing, False
-            record = ResearchJobRecord(user_id=user_id, symbol=symbol,
-                                       analysis_date=analysis_date.isoformat(), provider=provider,
-                                       status="QUEUED")
+            record = cast(JobRecord, model(user_id=user_id, symbol=symbol,
+                                           analysis_date=analysis_date.isoformat(), provider=provider,
+                                           status="QUEUED"))
             session.add(record)
             session.flush()
             return record, True
     except IntegrityError:
         # The partial unique index closes the gap between lookup and insert.
         with factory() as session:
-            existing = session.scalar(active_query)
+            existing = cast(JobRecord | None, session.scalar(active_query))
             if existing is None:
                 raise
             return existing, False
 
 
-def execute_job(factory: sessionmaker[Session], job_id: str, arguments: tuple[Any, ...]) -> None:
+def execute_job(factory: sessionmaker[Session], job_id: str, arguments: tuple[Any, ...],
+                model: JobModel = ResearchJobRecord) -> None:
     """Run research after the HTTP response and persist its terminal state.
 
     Args:
         factory: Database session factory.
         job_id: Persisted job identifier.
         arguments: Validated arguments for the synchronous research adapter.
+        model: Research table containing the job.
     """
     with factory.begin() as session:
-        record = session.get(ResearchJobRecord, job_id)
+        record = cast(JobRecord | None, session.get(model, job_id))
         if record is None or record.status != "QUEUED":
             return
         record.status = "RUNNING"
@@ -120,7 +127,7 @@ def execute_job(factory: sessionmaker[Session], job_id: str, arguments: tuple[An
         report = None
         error = "Research failed unexpectedly; check backend logs"
     with factory.begin() as session:
-        record = session.get(ResearchJobRecord, job_id)
+        record = cast(JobRecord | None, session.get(model, job_id))
         if record is None:
             return
         record.status = "SUCCEEDED" if report is not None else "FAILED"
@@ -129,19 +136,21 @@ def execute_job(factory: sessionmaker[Session], job_id: str, arguments: tuple[An
         record.updated_at = datetime.now(UTC)
 
 
-def expire_stale_jobs(factory: sessionmaker[Session], user_id: str) -> None:
+def expire_stale_jobs(factory: sessionmaker[Session], user_id: str,
+                      model: JobModel = ResearchJobRecord) -> None:
     """Mark abandoned jobs failed after the subprocess timeout has passed.
 
     Args:
         factory: Database session factory.
         user_id: Authenticated owner whose jobs are checked.
+        model: Research table containing the jobs.
     """
     cutoff = datetime.now(UTC) - timedelta(minutes=12)
     with factory.begin() as session:
-        records = session.scalars(
-            select(ResearchJobRecord).where(ResearchJobRecord.user_id == user_id,
-                                            ResearchJobRecord.status.in_(ACTIVE_STATUSES))
-        )
+        records = cast(list[JobRecord], session.scalars(
+            select(model).where(model.user_id == user_id,
+                                model.status.in_(ACTIVE_STATUSES))
+        ).all())
         for record in records:
             updated_at = record.updated_at
             if updated_at.tzinfo is None:

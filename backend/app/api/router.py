@@ -12,10 +12,10 @@ from app.domain import MONEY
 from app.phase5 import advisory, summarize_symbol
 from app.services.auth import AuthenticatedUser
 from app.services.alpaca_assets import get_alpaca_asset, search_alpaca_assets
-from app.services.alpaca_market import alpaca_bars, alpaca_snapshot
+from app.services.alpaca_market import alpaca_bars, alpaca_intraday_bars, alpaca_snapshot
 from app.services.trading import TradingService
 from app.services.research_jobs import create_job, execute_job, expire_stale_jobs, job_view
-from app.models import ResearchJobRecord
+from app.models import PortfolioResearchJobRecord, ResearchJobRecord
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
@@ -172,6 +172,36 @@ async def asset_market(symbol: str, _user: AuthenticatedUser = Depends(current_u
     }
 
 
+@router.get("/assets/{symbol}/market/intraday")
+async def asset_intraday_bars(
+    symbol: str,
+    period: Literal["today", "7d"],
+    _user: AuthenticatedUser = Depends(current_user),
+) -> dict[str, object]:
+    """Load short-period Alpaca IEX bars for a selected Markets ticker.
+
+    Args:
+        symbol: Ticker selected from Alpaca suggestions.
+        period: Today or trailing seven days.
+        _user: Authenticated user required to access the data.
+
+    Returns:
+        Period, source, and chronological intraday bars.
+    """
+    normalized = symbol.upper()
+    if not re.fullmatch(r"[A-Z0-9.\-]{1,16}", normalized):
+        raise HTTPException(status_code=422, detail="Invalid ticker symbol")
+    if not settings.alpaca_api_key or not settings.alpaca_secret_key:
+        raise HTTPException(status_code=503, detail="Alpaca credentials are required for market data")
+    try:
+        bars = await to_thread(
+            alpaca_intraday_bars, normalized, period, settings.alpaca_api_key, settings.alpaca_secret_key
+        )
+    except (OSError, ValueError, KeyError) as exc:
+        raise HTTPException(status_code=502, detail="Alpaca intraday data is unavailable") from exc
+    return {"symbol": normalized, "period": period, "source": "ALPACA_IEX", "bars": bars}
+
+
 @router.get("/watchlist", response_model=list[WatchlistItem])
 async def watchlist(request: Request, user: AuthenticatedUser = Depends(current_user)) -> list[object]:
     return request.app.state.trading.repository.list_watchlist(user.id)
@@ -269,7 +299,8 @@ async def tradingagents_report(payload: TradingAgentsRequest, request: Request, 
             "quote_source": quote.source, "captured_at": datetime.now(UTC).isoformat(),
         }
     record, created = create_job(request.app.state.session_factory, _user.id, symbol,
-                                 payload.analysis_date, payload.provider)
+                                 payload.analysis_date, payload.provider,
+                                 PortfolioResearchJobRecord if payload.include_position else ResearchJobRecord)
     if payload.include_position and not created:
         raise HTTPException(status_code=409, detail="Research is already in progress for this symbol and provider")
     if created:
@@ -284,49 +315,53 @@ async def tradingagents_report(payload: TradingAgentsRequest, request: Request, 
             research_settings.tradingagents_lm_studio_base_url,
             position_context,
         )
-        background_tasks.add_task(execute_job, request.app.state.session_factory, record.id, arguments)
+        background_tasks.add_task(execute_job, request.app.state.session_factory, record.id, arguments,
+                                  PortfolioResearchJobRecord if payload.include_position else ResearchJobRecord)
     return job_view(record)
 
 
 @router.get("/research/tradingagents")
-async def list_tradingagents_reports(request: Request, symbol: str | None = Query(default=None, pattern=r"^[A-Za-z0-9][A-Za-z0-9.\-]{0,19}$"), user: AuthenticatedUser = Depends(current_user)) -> list[dict[str, object]]:
+async def list_tradingagents_reports(request: Request, symbol: str | None = Query(default=None, pattern=r"^[A-Za-z0-9][A-Za-z0-9.\-]{0,19}$"), user: AuthenticatedUser = Depends(current_user), include_position: bool = False) -> list[dict[str, object]]:
     """List recent research jobs for the authenticated user.
 
     Args:
         request: FastAPI request with the session factory.
         symbol: Optional ticker filter.
         user: Authenticated account owner.
+        include_position: Read Portfolio research instead of Markets research.
 
     Returns:
         Up to twenty newest job summaries.
     """
     factory = request.app.state.session_factory
-    expire_stale_jobs(factory, user.id)
+    model = PortfolioResearchJobRecord if include_position else ResearchJobRecord
+    expire_stale_jobs(factory, user.id, model)
     with factory() as session:
-        query = select(ResearchJobRecord).where(ResearchJobRecord.user_id == user.id)
+        query = select(model).where(model.user_id == user.id)
         if symbol:
-            query = query.where(ResearchJobRecord.symbol == symbol.upper())
-        records = session.scalars(query.order_by(ResearchJobRecord.created_at.desc()).limit(20)).all()
+            query = query.where(model.symbol == symbol.upper())
+        records = session.scalars(query.order_by(model.created_at.desc()).limit(20)).all()
         return [job_view(record) for record in records]
 
 
 @router.get("/research/tradingagents/{job_id}")
-async def get_tradingagents_report(job_id: str, request: Request, user: AuthenticatedUser = Depends(current_user)) -> dict[str, object]:
+async def get_tradingagents_report(job_id: str, request: Request, user: AuthenticatedUser = Depends(current_user), include_position: bool = False) -> dict[str, object]:
     """Return one user's job status and its report once complete.
 
     Args:
         job_id: Persisted research job ID.
         request: FastAPI request with the session factory.
         user: Authenticated account owner.
+        include_position: Read Portfolio research instead of Markets research.
 
     Returns:
         Job metadata and optional completed report.
     """
     factory = request.app.state.session_factory
-    expire_stale_jobs(factory, user.id)
+    model = PortfolioResearchJobRecord if include_position else ResearchJobRecord
+    expire_stale_jobs(factory, user.id, model)
     with factory() as session:
-        record = session.scalar(select(ResearchJobRecord).where(ResearchJobRecord.id == job_id,
-                                                                 ResearchJobRecord.user_id == user.id))
+        record = session.scalar(select(model).where(model.id == job_id, model.user_id == user.id))
         if record is None:
             raise HTTPException(status_code=404, detail="Research job not found")
         return job_view(record, include_report=True)
