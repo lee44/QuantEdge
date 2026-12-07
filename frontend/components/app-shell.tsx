@@ -1,12 +1,11 @@
 'use client'
-import { Bell, Bot, ChartCandlestick, CircleDollarSign, LayoutDashboard, Settings, ShieldCheck, Activity, WalletCards, Search, FlaskConical } from 'lucide-react'
+import { Bell, Bot, ChartCandlestick, CircleDollarSign, LayoutDashboard, Settings, ShieldCheck, Activity, WalletCards, FlaskConical } from 'lucide-react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { useQuery } from '@tanstack/react-query'
 import { api } from '@/lib/api'
 import { AuthGate } from '@/components/auth-gate'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
 const links = [
   ['/', 'Overview', LayoutDashboard],
@@ -65,18 +64,7 @@ function AuthenticatedShell({ children }: { children: React.ReactNode }) {
         </div>
       </aside>
       <main className='min-w-0'>
-        <header className='sticky top-0 z-10 flex h-[66px] items-center justify-between border-b border-[#1d2a38] bg-[#080d14]/80 px-4 backdrop-blur-xl md:px-8'>
-          <div className='flex items-center gap-2.5 text-[#7f91a5]'>
-            <Search className='size-[17px]' />
-            <Input
-              className='h-9 w-[130px] border-0 bg-transparent px-0 focus-visible:ring-0 md:w-[260px]'
-              aria-label='Search symbols'
-              placeholder='Search symbol…'
-              onKeyDown={(event) => {
-                if (event.key === 'Enter' && event.currentTarget.value) window.location.href = `/markets?symbol=${encodeURIComponent(event.currentTarget.value.toUpperCase())}`
-              }}
-            />
-          </div>
+        <header className='sticky top-0 z-10 flex h-[66px] items-center justify-end border-b border-[#1d2a38] bg-[#080d14]/80 px-4 backdrop-blur-xl md:px-8'>
           <div className='flex items-center gap-2 md:gap-5'>
             <span className='hidden text-xs tracking-[1.2px] text-[#aebbc8] md:inline'>
               <i className='mr-2 inline-block size-2 rounded-full bg-[#4ade80]' />
