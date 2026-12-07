@@ -11,9 +11,20 @@ import { SectionHeading, fieldLabelClass } from '@/components/page-layout'
 type OrderTicketProps = {
   symbol: string
   onSymbolChange: (symbol: string) => void
+  onSubmitted?: () => void
 }
 
-export function OrderTicket({ symbol, onSymbolChange }: OrderTicketProps) {
+/** Render an order form for the active trading environment.
+ *
+ * Args:
+ *   symbol: The selected market symbol.
+ *   onSymbolChange: Updates the selected symbol.
+ *   onSubmitted: Called after a risk approved submission.
+ *
+ * Returns:
+ *   The order ticket form.
+ */
+export function OrderTicket({ symbol, onSymbolChange, onSubmitted }: OrderTicketProps) {
   const client = useQueryClient()
   const [side, setSide] = useState<'BUY' | 'SELL'>('BUY')
   const [quantity, setQuantity] = useState('1')
@@ -25,6 +36,7 @@ export function OrderTicket({ symbol, onSymbolChange }: OrderTicketProps) {
       setMessage(result.risk_approved ? `Order ${result.order.status.toLowerCase()}.` : result.risk_reasons.join(' · '))
       void client.invalidateQueries({ queryKey: ['account'] })
       void client.invalidateQueries({ queryKey: ['orders'] })
+      if (result.risk_approved) onSubmitted?.()
     },
     onError: (error: Error) => setMessage(error.message),
   })

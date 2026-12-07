@@ -344,6 +344,26 @@ async def orders(request: Request, user: AuthenticatedUser = Depends(current_use
     return list(service.orders(user.id))
 
 
+@router.get("/orders/paper-history")
+async def paper_order_history(request: Request, _user: AuthenticatedUser = Depends(current_user)) -> list[dict[str, str | None]]:
+    """Return the configured Alpaca paper account's order history.
+
+    Args:
+        request: The current HTTP request.
+        _user: The authenticated user.
+
+    Returns:
+        Orders reported by the paper broker.
+    """
+    service = cast(TradingService, request.app.state.trading)
+    if service.environment != "PAPER":
+        raise HTTPException(status_code=409, detail="Alpaca paper history requires paper mode")
+    try:
+        return await to_thread(service.paper_order_history)
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Unable to load Alpaca paper order history") from exc
+
+
 @router.post("/orders", response_model=OrderSubmission, status_code=status.HTTP_201_CREATED)
 async def submit_order(
     payload: OrderCreate,

@@ -238,6 +238,10 @@ export default function SimulationsPage() {
   const [running, setRunning] = useState(false)
   const [error, setError] = useState('')
   const [restoring, setRestoring] = useState(true)
+  const [historyLoading, setHistoryLoading] = useState(false)
+  const [hasMoreHistory, setHasMoreHistory] = useState(false)
+  const [historyOffset, setHistoryOffset] = useState(0)
+  const [historyError, setHistoryError] = useState('')
   const dateRangeWarning = !startDate || !endDate || new Date(`${endDate}T00:00:00`).getTime() - new Date(`${startDate}T00:00:00`).getTime() > 30 * 24 * 60 * 60 * 1000
   const allowsMultipleSymbols = draftStrategy?.[0] === 'pairs-spread'
 
@@ -248,6 +252,8 @@ export default function SimulationsPage() {
         const saved = await api.simulations()
         if (active) {
           setSimulationHistory(saved)
+          setHistoryOffset(saved.length)
+          setHasMoreHistory(saved.length === 50)
         }
       } catch {
         // Saved results are optional; the page remains usable for a new run.
@@ -260,6 +266,25 @@ export default function SimulationsPage() {
       active = false
     }
   }, [])
+
+  async function loadMoreHistory() {
+    if (historyLoading) return
+    setHistoryLoading(true)
+    setHistoryError('')
+    try {
+      const saved = await api.simulations(historyOffset)
+      setSimulationHistory((current) => {
+        const existing = new Set(current.map((item) => item.id))
+        return [...current, ...saved.filter((item) => !existing.has(item.id))]
+      })
+      setHistoryOffset((current) => current + saved.length)
+      setHasMoreHistory(saved.length === 50)
+    } catch (cause) {
+      setHistoryError(cause instanceof Error ? cause.message : 'Unable to load more simulations')
+    } finally {
+      setHistoryLoading(false)
+    }
+  }
 
   useEffect(() => {
     let active = true
@@ -520,6 +545,12 @@ export default function SimulationsPage() {
                       </div>
                     )
                   })}
+                  {hasMoreHistory && (
+                    <Button type='button' variant='secondary' disabled={historyLoading} onClick={() => void loadMoreHistory()}>
+                      {historyLoading ? 'Loading…' : 'Load older simulations'}
+                    </Button>
+                  )}
+                  {historyError && <p role='alert' className='text-xs text-[#ffb5b5]'>{historyError}</p>}
                 </div>
               ) : (
                 <div className='text-xs text-[#7f91a5]'>No simulations yet. Run an experiment to create your history.</div>

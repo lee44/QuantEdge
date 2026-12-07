@@ -1,4 +1,5 @@
 from decimal import Decimal
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
 from app.brokers.alpaca_paper import AlpacaPaperAdapter
@@ -21,6 +22,15 @@ class FakeClient:
     def cancel_order_by_id(self, order_id):
         assert order_id == "alpaca-1"
 
+    def get_orders(self, *, filter):
+        assert str(filter.status).lower().endswith("all")
+        return [SimpleNamespace(
+            id="alpaca-1", client_order_id="external-1", symbol="AAPL",
+            side="buy", qty="2", notional=None, type="market", status="filled",
+            filled_qty="2", filled_avg_price="123.45",
+            submitted_at=datetime(2026, 1, 1, tzinfo=UTC), created_at=None,
+        )]
+
 
 def test_paper_adapter_submits_with_client_id_and_maps_status():
     fake = FakeClient()
@@ -34,3 +44,11 @@ def test_paper_adapter_submits_with_client_id_and_maps_status():
     assert filled.status is OrderStatus.FILLED
     assert filled.quantity == Decimal("2")
     assert filled.price == Decimal("123.45")
+
+
+def test_paper_adapter_reads_account_order_history():
+    """Broker history includes orders placed outside QuantEdge."""
+    adapter = AlpacaPaperAdapter(api_key="key", secret_key="secret", client=FakeClient())
+    history = adapter.order_history()
+    assert history[0]["client_order_id"] == "external-1"
+    assert history[0]["status"] == "FILLED"

@@ -38,9 +38,12 @@ export type Order = {
   order_type: "MARKET" | "LIMIT";
   limit_price: string | null;
   status: string;
+  filled_quantity: string;
   filled_average_price: string | null;
   rejection_reason: string | null;
+  created_at: string;
 };
+export type PaperOrder = { id: string; client_order_id: string; symbol: string; side: string; quantity: string; order_type: string; status: string; filled_quantity: string; filled_average_price: string | null; submitted_at: string | null };
 export type User = { id: string; email: string; role: "ADMIN" | "TRADER" | "ANALYST" | "VIEWER"; is_active: boolean };
 export type ScreenerRow = { symbol: string; last: string; change_percent: string; short_average: string; long_average: string; trend: string; volume: number };
 export type Bot = { id: string; name: string; strategy_id: string; symbol: string; parameters: { fast_period: number; slow_period: number; quantity: string }; environment: string; status: string; last_state: string | null; last_error: string | null; last_heartbeat_at: string | null; created_at: string; updated_at: string };
@@ -92,6 +95,7 @@ export const api = {
   addWatchlist: (symbol: string) => request<WatchlistItem>("/watchlist", { method: "POST", body: JSON.stringify({ symbol }) }),
   removeWatchlist: (symbol: string) => request<void>(`/watchlist/${symbol}`, { method: "DELETE" }),
   orders: () => request<Order[]>("/orders"),
+  paperOrderHistory: () => request<PaperOrder[]>("/orders/paper-history"),
   submitOrder: (payload: object) => request<{ order: Order; risk_approved: boolean; risk_reasons: string[] }>(
     "/orders",
     { method: "POST", headers: { "Idempotency-Key": crypto.randomUUID() }, body: JSON.stringify(payload) },
@@ -108,7 +112,7 @@ export const api = {
   bots: () => request<Bot[]>("/bots"),
   createBot: (payload: object) => request<Bot>("/bots", { method: "POST", body: JSON.stringify(payload) }),
   changeBot: (id: string, action: "start" | "stop") => request<Bot>(`/bots/${id}/${action}`, { method: "POST" }),
-  simulations: () => request<SimulationSummary[]>("/simulations"),
+  simulations: (offset = 0, limit = 50) => request<SimulationSummary[]>(`/simulations?offset=${offset}&limit=${limit}`),
   runSimulation: (payload: { strategy_id: string; name?: string; symbols: string[]; fast_periods: number[]; slow_periods: number[]; start_date?: string; end_date?: string }) => request<{ id: string; name: string; strategy_id: string; results: Array<{ fast_period: number; slow_period: number; metrics: Record<string, string>; trades: Array<{ side: string; quantity: string; price: string; timestamp: string; reason: string }> }> }>("/simulations/ema", {
     method: "POST", body: JSON.stringify(payload),
   }),

@@ -14,6 +14,13 @@ export default function PortfolioPage() {
           <span className='text-xs font-extrabold tracking-[1.8px] text-[#38d6c7]'>HOLDINGS</span>
           <h1 className='my-1.5 text-[28px]'>Portfolio</h1>
           <p className='text-[#7f91a5]'>Review positions, market value, and unrealized performance.</p>
+          {account.data && (
+            <div className='mt-4 grid gap-3 sm:grid-cols-3'>
+              <div className='rounded-lg border border-[#1d2a38] bg-[#0d141d] p-3'><span className='text-xs text-[#7f91a5]'>Equity</span><div className='mt-1 text-lg font-semibold'>{money(account.data.equity)}</div></div>
+              <div className='rounded-lg border border-[#1d2a38] bg-[#0d141d] p-3'><span className='text-xs text-[#7f91a5]'>Cash</span><div className='mt-1 text-lg font-semibold'>{money(account.data.cash)}</div></div>
+              <div className='rounded-lg border border-[#1d2a38] bg-[#0d141d] p-3'><span className='text-xs text-[#7f91a5]'>Connected account</span><div className='mt-1 text-lg font-semibold'>{account.data.data_source === 'ALPACA_PAPER' ? 'Alpaca Paper' : 'Simulation'}</div></div>
+            </div>
+          )}
         </div>
         <section className='min-h-[250px] overflow-auto rounded-[10px] border border-[#1d2a38] bg-gradient-to-br from-[#0d141d] to-[#0b1119] p-5'>
           {account.data?.positions.length ? (
@@ -45,7 +52,7 @@ export default function PortfolioPage() {
             <div className='flex min-h-[150px] flex-col items-center justify-center gap-2 text-[#7f91a5]'>
               <WalletCards />
               <strong className='text-[#a8b7c5]'>No open positions</strong>
-              <span className='text-xs'>Submit a simulated buy order to begin.</span>
+              <span className='text-xs'>{account.data?.data_source === 'ALPACA_PAPER' ? 'No open positions in the connected Alpaca account.' : 'Submit a simulated buy order to begin.'}</span>
             </div>
           )}
         </section>

@@ -165,10 +165,30 @@ class TradingService:
         return (order.quantity * price).quantize(MONEY)
 
     def account(self, user_id: str) -> Account:
+        """Load the account for the active trading environment.
+
+        Args:
+            user_id: Authenticated user identifier.
+
+        Returns:
+            The provider account for paper trading or the persisted account for simulation.
+        """
+        if self.environment == "PAPER" and hasattr(self.broker, "account"):
+            return self.broker.account()  # type: ignore[attr-defined]
         return self.repository.load_account(user_id)[0]
 
     def orders(self, user_id: str) -> list[Order]:
         return self.repository.list_orders(user_id)
+
+    def paper_order_history(self) -> list[dict[str, str | None]]:
+        """Read orders from the configured Alpaca paper account.
+
+        Returns:
+            The broker's account-wide order history.
+        """
+        if self.environment != "PAPER" or not hasattr(self.broker, "order_history"):
+            raise RuntimeError("Alpaca paper history is unavailable in simulation")
+        return self.broker.order_history()  # type: ignore[attr-defined]
 
     def set_kill_switch(self, user_id: str, active: bool) -> None:
         self.repository.set_kill_switch(user_id, active)

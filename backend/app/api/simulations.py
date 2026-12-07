@@ -11,7 +11,7 @@ from app.backtesting.engine import BacktestConfig
 from app.backtesting.sweep import ema_parameter_grid, load_parquet_series, run_ema_sweep
 from app.models import SimulationExperimentRecord
 from app.services.auth import AuthenticatedUser
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
@@ -114,21 +114,52 @@ async def run_simulation(payload: SimulationRequest, request: Request, user: Aut
 
 
 @router.get("")
-async def list_simulations(request: Request, user: AuthenticatedUser = Depends(current_user)) -> list[dict[str, object]]:
+async def list_simulations(
+    request: Request,
+    user: AuthenticatedUser = Depends(current_user),
+    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=50, ge=1, le=100),
+) -> list[dict[str, object]]:
+    """Return a bounded page of the authenticated user's simulation summaries.
+
+    Args:
+        request: FastAPI request containing the application session factory.
+        user: Authenticated identity whose simulations may be returned.
+        offset: Number of newest simulations to skip before returning results.
+        limit: Maximum number of simulation summaries to return.
+
+    Returns:
+        Simulation summary records ordered newest first.
+    """
     with request.app.state.session_factory() as session:
-        rows = session.scalars(select(SimulationExperimentRecord).where(SimulationExperimentRecord.user_id == user.id).order_by(SimulationExperimentRecord.created_at.desc())).all()
+        rows = session.execute(
+            select(
+                SimulationExperimentRecord.id,
+                SimulationExperimentRecord.name,
+                SimulationExperimentRecord.strategy_id,
+                SimulationExperimentRecord.created_at,
+                SimulationExperimentRecord.dataset_path,
+                SimulationExperimentRecord.symbols_json,
+                SimulationExperimentRecord.parameters_json,
+            )
+            .where(SimulationExperimentRecord.user_id == user.id)
+            .order_by(SimulationExperimentRecord.created_at.desc())
+            .offset(offset)
+            .limit(limit)
+        ).all()
         summaries = []
         for row in rows:
-            configuration = json.loads(row.symbols_json)
+            experiment_id, name, strategy_id, created_at, dataset_path, symbols_json, parameters_json = row
+            configuration = json.loads(symbols_json)
             run_request = configuration.get("request", {})
             summaries.append(
                 {
-                    "id": row.id,
-                    "name": row.name,
-                    "strategy_id": row.strategy_id,
-                    "created_at": row.created_at,
-                    "dataset_path": row.dataset_path,
-                    "configuration_count": len(json.loads(row.results_json)),
+                    "id": experiment_id,
+                    "name": name,
+                    "strategy_id": strategy_id,
+                    "created_at": created_at,
+                    "dataset_path": dataset_path,
+                    "configuration_count": len(json.loads(parameters_json)),
                     "start_date": run_request.get("start_date"),
                     "end_date": run_request.get("end_date"),
                 }
