@@ -1,0 +1,3 @@
+# Backend ownership
+
+The Backend Engineer owns application services, HTTP routes, and workers under `app/` and `workers/` when assigned. Keep domain logic independent from HTTP and broker SDKs. Database Engineer owns `migrations/` and coordinates `app/models.py` and `app/database.py` with Backend through a lead-approved schema plan. QA owns assigned files under `tests/`. Use FastAPI schemas/OpenAPI as the API contract, with explicit error and auth behavior. Preserve deterministic simulation and all root trading invariants. Run the root-required Ruff, mypy, and pytest checks and report exact results.

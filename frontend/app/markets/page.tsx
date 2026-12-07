@@ -11,7 +11,7 @@ export default function MarketsPage() {
         <div className='mb-6'>
           <span className='text-xs font-extrabold tracking-[1.8px] text-[#38d6c7]'>MARKET DATA</span>
           <h1 className='my-1.5 text-[28px]'>Markets</h1>
-          <p className='text-[#7f91a5]'>Browse deterministic quotes, charts, and watchlists.</p>
+          <p className='text-[#7f91a5]'>Explore Alpaca asset details, IEX prices, and recent market history.</p>
         </div>
         <MarketBrowser query={query} onQueryChange={setQuery} onSelectSymbol={() => undefined} />
       </div>

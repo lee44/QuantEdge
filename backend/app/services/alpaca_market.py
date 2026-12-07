@@ -1,0 +1,78 @@
+"""Read bounded Alpaca market data for the Markets detail card."""
+
+import json
+from datetime import UTC, datetime, timedelta
+from urllib.parse import quote, urlencode
+from urllib.request import Request, urlopen
+
+
+def _get(path: str, api_key: str, secret_key: str) -> dict[str, object]:
+    """Fetch one Alpaca market data response.
+
+    Args:
+        path: Validated Alpaca data API path and query.
+        api_key: Server-side Alpaca API key.
+        secret_key: Server-side Alpaca secret key.
+
+    Returns:
+        Parsed Alpaca response.
+    """
+    request = Request(
+        f"https://data.alpaca.markets{path}",
+        headers={"APCA-API-KEY-ID": api_key, "APCA-API-SECRET-KEY": secret_key},
+    )
+    with urlopen(request, timeout=8) as response:
+        result: dict[str, object] = json.load(response)
+    return result
+
+
+def alpaca_quote(symbol: str, api_key: str, secret_key: str) -> dict[str, object]:
+    """Read the latest IEX bid and ask for one ticker.
+
+    Args:
+        symbol: Validated ticker symbol.
+        api_key: Server-side Alpaca API key.
+        secret_key: Server-side Alpaca secret key.
+
+    Returns:
+        Alpaca quote object.
+    """
+    result = _get(f"/v2/stocks/{quote(symbol)}/quotes/latest?feed=iex", api_key, secret_key)
+    value = result.get("quote")
+    if not isinstance(value, dict):
+        raise ValueError("Alpaca quote missing")
+    return value
+
+
+def alpaca_snapshot(symbol: str, api_key: str, secret_key: str) -> dict[str, object]:
+    """Read Alpaca's complete IEX stock snapshot.
+
+    Args:
+        symbol: Validated ticker symbol.
+        api_key: Server-side Alpaca API key.
+        secret_key: Server-side Alpaca secret key.
+
+    Returns:
+        Latest trade, quote, minute bar, daily bar, and prior daily bar.
+    """
+    return _get(f"/v2/stocks/{quote(symbol)}/snapshot?feed=iex", api_key, secret_key)
+
+
+def alpaca_bars(symbol: str, api_key: str, secret_key: str) -> list[dict[str, object]]:
+    """Read the latest 30 daily IEX bars for one ticker.
+
+    Args:
+        symbol: Validated ticker symbol.
+        api_key: Server-side Alpaca API key.
+        secret_key: Server-side Alpaca secret key.
+
+    Returns:
+        Daily bars in chronological order.
+    """
+    start = (datetime.now(UTC) - timedelta(days=90)).date().isoformat()
+    params = urlencode({"timeframe": "1Day", "feed": "iex", "limit": 30, "start": start, "sort": "desc"})
+    result = _get(f"/v2/stocks/{quote(symbol)}/bars?{params}", api_key, secret_key)
+    value = result.get("bars")
+    if not isinstance(value, list):
+        raise ValueError("Alpaca bars missing")
+    return list(reversed(value))

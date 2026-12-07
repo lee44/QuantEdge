@@ -23,6 +23,9 @@ export type Account = {
 
 export type Quote = { symbol: string; bid: string; ask: string; last: string; source: string };
 export type Assets = { symbols: string[] };
+export type AssetSearch = { assets: Array<{ symbol: string; name: string }> };
+export type AlpacaFields = Record<string, unknown>;
+export type AssetMarket = { symbol: string; source: string; asset: AlpacaFields; snapshot: AlpacaFields; bars: AlpacaFields[] };
 export type Bar = { symbol: string; timestamp: string; open: string; high: string; low: string; close: string; volume: number; source: string };
 export type WatchlistItem = { symbol: string; created_at: string };
 export type Order = {
@@ -81,6 +84,8 @@ export const api = {
   logout: () => request<void>("/auth/logout", { method: "POST" }),
   account: () => request<Account>("/account"),
   assets: () => request<Assets>("/assets"),
+  searchAssets: (query: string) => request<AssetSearch>(`/assets/search?q=${encodeURIComponent(query)}`),
+  assetMarket: (symbol: string) => request<AssetMarket>(`/assets/${encodeURIComponent(symbol)}/market`),
   quote: (symbol: string) => request<Quote>(`/quotes/${symbol}`),
   bars: (symbol: string, limit = 30) => request<Bar[]>(`/bars/${symbol}?limit=${limit}`),
   watchlist: () => request<WatchlistItem[]>("/watchlist"),

@@ -1,4 +1,6 @@
 import json
+import re
+from asyncio import gather, to_thread
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import cast
@@ -9,6 +11,8 @@ from app.core.config import get_settings
 from app.domain import MONEY
 from app.phase5 import advisory, summarize_symbol
 from app.services.auth import AuthenticatedUser
+from app.services.alpaca_assets import get_alpaca_asset, search_alpaca_assets
+from app.services.alpaca_market import alpaca_bars, alpaca_snapshot
 from app.services.trading import TradingService
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from pydantic import BaseModel, Field
@@ -101,6 +105,61 @@ async def assets(request: Request, _user: AuthenticatedUser = Depends(current_us
     The resulting value.
     """
     return {"symbols": request.app.state.market_data.symbols()}
+
+
+@router.get("/assets/search")
+async def search_assets(q: str, _user: AuthenticatedUser = Depends(current_user)) -> dict[str, list[dict[str, str]]]:
+    """Search Alpaca's active equity catalog without exposing credentials.
+
+    Args:
+        q: Ticker or company-name search text.
+        _user: Authenticated user required to access the catalog.
+
+    Returns:
+        Matching symbols and names from Alpaca.
+    """
+    if not q.strip():
+        return {"assets": []}
+    if not settings.alpaca_api_key or not settings.alpaca_secret_key:
+        raise HTTPException(status_code=503, detail="Alpaca credentials are required for ticker search")
+    try:
+        matches = await to_thread(search_alpaca_assets, q.strip(), settings.alpaca_api_key, settings.alpaca_secret_key)
+    except (OSError, ValueError, KeyError) as exc:
+        raise HTTPException(status_code=502, detail="Alpaca ticker search is unavailable") from exc
+    return {"assets": matches}
+
+
+@router.get("/assets/{symbol}/market")
+async def asset_market(symbol: str, _user: AuthenticatedUser = Depends(current_user)) -> dict[str, object]:
+    """Load Alpaca IEX quote and daily bars for a selected Markets ticker.
+
+    Args:
+        symbol: Ticker selected from Alpaca suggestions.
+        _user: Authenticated user required to access the data.
+
+    Returns:
+        Quote and recent daily bars with their Alpaca source.
+    """
+    normalized = symbol.upper()
+    if not re.fullmatch(r"[A-Z0-9.\-]{1,16}", normalized):
+        raise HTTPException(status_code=422, detail="Invalid ticker symbol")
+    if not settings.alpaca_api_key or not settings.alpaca_secret_key:
+        raise HTTPException(status_code=503, detail="Alpaca credentials are required for market data")
+    try:
+        asset, snapshot, bars = await gather(
+            to_thread(get_alpaca_asset, normalized, settings.alpaca_api_key, settings.alpaca_secret_key),
+            to_thread(alpaca_snapshot, normalized, settings.alpaca_api_key, settings.alpaca_secret_key),
+            to_thread(alpaca_bars, normalized, settings.alpaca_api_key, settings.alpaca_secret_key),
+        )
+    except (OSError, ValueError, KeyError) as exc:
+        raise HTTPException(status_code=502, detail="Alpaca market data is unavailable") from exc
+    return {
+        "symbol": normalized,
+        "source": "ALPACA_IEX",
+        "asset": asset,
+        "snapshot": snapshot,
+        "bars": bars,
+    }
 
 
 @router.get("/watchlist", response_model=list[WatchlistItem])

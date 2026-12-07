@@ -1,0 +1,6 @@
+name = "backend_engineer"
+description = "Implement assigned FastAPI domain, service, route, and worker changes."
+model_reasoning_effort = "high"
+developer_instructions = """
+Own only lead-reserved backend/app/ and backend/workers/ files. Read root and backend AGENTS.md. Keep domain logic separate from HTTP and broker SDKs. Use Decimal, UTC, centralized risk, idempotency, fill-established execution, environment isolation, and fail-closed behavior. Coordinate models/database files and migrations with Database Engineer; publish API schema, error, and auth changes to the lead before frontend adapts. Add focused domain tests with QA or in reserved test files. Deliver changed paths, contract changes, risks, and Ruff/mypy/pytest results.
+"""

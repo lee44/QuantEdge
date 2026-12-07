@@ -1,0 +1,29 @@
+"""Alpaca Markets detail response mapping."""
+
+from unittest.mock import patch
+
+from app.services.alpaca_market import alpaca_bars, alpaca_quote, alpaca_snapshot
+
+
+def test_alpaca_quote_reads_iex_bid_and_ask() -> None:
+    """Use Alpaca's latest IEX quote endpoint for a selected ticker."""
+    with patch("app.services.alpaca_market._get", return_value={"quote": {"bp": 101.2, "ap": 101.3}}) as get:
+        assert alpaca_quote("AAPL", "key", "secret") == {"bp": 101.2, "ap": 101.3}
+    assert get.call_args.args == ("/v2/stocks/AAPL/quotes/latest?feed=iex", "key", "secret")
+
+
+def test_alpaca_bars_returns_recent_daily_bars_in_chart_order() -> None:
+    """Request recent IEX bars and reverse Alpaca's descending response."""
+    response = {"bars": [{"t": "2026-12-04", "c": 102}, {"t": "2026-12-03", "c": 101}]}
+    with patch("app.services.alpaca_market._get", return_value=response) as get:
+        assert [bar["c"] for bar in alpaca_bars("AAPL", "key", "secret")] == [101, 102]
+    assert "sort=desc" in get.call_args.args[0]
+    assert "feed=iex" in get.call_args.args[0]
+
+
+def test_alpaca_snapshot_preserves_all_sections() -> None:
+    """Keep complete snapshot objects for the ticker detail view."""
+    response = {"latestTrade": {"p": 101.4, "s": 25}, "latestQuote": {"bp": 101.3}, "minuteBar": {"v": 10}}
+    with patch("app.services.alpaca_market._get", return_value=response) as get:
+        assert alpaca_snapshot("AAPL", "key", "secret") == response
+    assert get.call_args.args == ("/v2/stocks/AAPL/snapshot?feed=iex", "key", "secret")
