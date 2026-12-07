@@ -61,7 +61,7 @@ Current verification: watchlists are persisted per user with API coverage, histo
 - [x] Deterministic authenticated screener over available market symbols
 - [x] Proposal-only strategy builder with validated parameters
 - [x] Advisory analysis endpoint and dashboard panel, isolated from execution permissions
-- [x] Deterministic simulated news feed and user-scoped notifications
+- [x] User-scoped notifications
 - [x] Read-only user-scoped audit history UI
 - [x] Persisted-snapshot performance summary and dashboard UI
 

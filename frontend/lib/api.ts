@@ -105,7 +105,6 @@ export const api = {
   }),
   screener: () => request<ScreenerRow[]>("/screener"),
   advisory: (symbol: string) => request<{ analysis: { action: string; reason: string; disclaimer: string } }>(`/advisory/${symbol}`),
-  news: () => request<Array<{ id: string; symbol: string; title: string; summary: string; source: string; published_at: string }>>("/news"),
   notifications: () => request<Array<{ id: string; type: string; message: string; created_at: string; read: boolean }>>("/notifications"),
   audit: () => request<Array<{ id: string; event_type: string; resource_id: string | null; detail: string | null; created_at: string }>>("/audit"),
   performance: () => request<{ starting_equity: string; current_equity: string; return_percent: string }>("/performance"),

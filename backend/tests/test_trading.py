@@ -86,8 +86,13 @@ def test_strategy_builder_rejects_invalid_periods_and_returns_proposal_only(clie
     assert draft.json()["execution"] == "proposal_only"
 
 
-def test_phase5_news_audit_notifications_and_performance_are_available(client: TestClient) -> None:
-    assert client.get("/api/v1/news").status_code == 200
+def test_phase5_audit_notifications_and_performance_are_available(client: TestClient) -> None:
+    """Verify activity endpoints and the removed simulated news route.
+
+    Args:
+        client: Authenticated test client.
+    """
+    assert client.get("/api/v1/news").status_code == 404
     assert client.get("/api/v1/notifications").status_code == 200
     assert client.get("/api/v1/audit").status_code == 200
     performance = client.get("/api/v1/performance")

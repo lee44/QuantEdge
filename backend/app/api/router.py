@@ -185,10 +185,24 @@ async def remove_watchlist(symbol: str, request: Request, user: AuthenticatedUse
 
 @router.get("/screener")
 async def screener(request: Request, _user: AuthenticatedUser = Depends(current_user)) -> list[dict[str, object]]:
+    """Summarize symbols with available quotes and recent bars.
+
+    Args:
+        request: Current HTTP request containing the market data provider.
+        _user: Authenticated user required to access the screener.
+
+    Returns:
+        Screener rows sorted by percentage change.
+    """
     results: list[dict[str, object]] = []
     for symbol in request.app.state.market_data.symbols():
-        quote = request.app.state.market_data.get_quote(symbol)
-        results.append(summarize_symbol(symbol, request.app.state.market_data.get_bars(symbol, 30), quote.last))
+        try:
+            quote = request.app.state.market_data.get_quote(symbol)
+            bars = request.app.state.market_data.get_bars(symbol, 30)
+        except (KeyError, ValueError):
+            # Historical archive symbols may lack a simulated quote or enough bars.
+            continue
+        results.append(summarize_symbol(symbol, bars, quote.last))
     return sorted(results, key=lambda item: item["change_percent"], reverse=True)
 
 
@@ -212,22 +226,6 @@ async def advisory_analysis(symbol: str, request: Request, _user: AuthenticatedU
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     return {"analysis": advisory(summary), "metrics": summary}
-
-
-@router.get("/news")
-async def news(request: Request, _user: AuthenticatedUser = Depends(current_user)) -> list[dict[str, object]]:
-    """Deterministic local news feed; no external provider or credentials in simulation."""
-    return [
-        {
-            "id": f"sim-{symbol.lower()}",
-            "symbol": symbol,
-            "title": f"{symbol} simulated market brief",
-            "summary": "Synthetic research context for the local simulation environment.",
-            "source": "QuantEdge Simulation",
-            "published_at": request.app.state.market_data.get_quote(symbol).timestamp,
-        }
-        for symbol in request.app.state.market_data.symbols()
-    ]
 
 
 @router.get("/notifications")
