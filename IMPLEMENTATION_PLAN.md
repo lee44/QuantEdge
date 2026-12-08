@@ -1,6 +1,6 @@
 # QuantEdge AI Implementation Plan
 
-Last updated: 2026-12-07
+Last updated: 2026-12-08
 
 ## Phase 1: safe simulation vertical slice — complete except browser/container proof
 
@@ -59,6 +59,7 @@ Current verification: watchlists are persisted per user with API coverage, histo
 ## Phase 5: advanced product — vertical slice implemented
 
 - [x] Deterministic authenticated screener over available market symbols
+- [x] Authenticated Discover workspace for Alpaca top gainers, bounded seven-session IEX trend candidates, and linked Alpaca news attention. Provider failures appear per section; focused mocked backend tests and frontend typecheck pass. Live Alpaca and browser validation pending
 - [x] Proposal-only strategy builder with validated parameters
 - [x] Advisory analysis endpoint and dashboard panel, isolated from execution permissions
 - [x] Optional TradingAgents Python research using OpenAI, Ollama, or LM Studio, with separate Generate Report and View Reports actions, persisted background jobs, and user-scoped history, isolated from order submission; model-server runs pending validation

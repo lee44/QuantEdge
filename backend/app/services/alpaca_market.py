@@ -94,7 +94,9 @@ def alpaca_intraday_bars(symbol: str, period: str, api_key: str, secret_key: str
     now = datetime.now(UTC)
     if period == "today":
         eastern = now.astimezone(ZoneInfo("America/New_York"))
-        start = eastern.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(UTC)
+        # Include prior sessions so the chart remains useful before the next
+        # Eastern trading session has produced its first IEX bar.
+        start = (eastern - timedelta(days=5)).replace(hour=0, minute=0, second=0, microsecond=0).astimezone(UTC)
     elif period == "7d":
         start = now - timedelta(days=7)
     else:
@@ -108,8 +110,13 @@ def alpaca_intraday_bars(symbol: str, period: str, api_key: str, secret_key: str
     })
     result = _get(f"/v2/stocks/{quote(symbol)}/bars?{params}", api_key, secret_key)
     value = result.get("bars")
+    if value is None:
+        return []
     if not isinstance(value, list):
         raise ValueError("Alpaca intraday bars missing")
+    if period == "today" and value:
+        latest = datetime.fromisoformat(value[0]["t"].replace("Z", "+00:00")).astimezone(ZoneInfo("America/New_York")).date()
+        value = [bar for bar in value if datetime.fromisoformat(bar["t"].replace("Z", "+00:00")).astimezone(ZoneInfo("America/New_York")).date() == latest]
     return list(reversed(value))
 
 

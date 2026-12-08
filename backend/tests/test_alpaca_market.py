@@ -42,6 +42,25 @@ def test_alpaca_intraday_bars_use_iex_and_short_period_timeframes() -> None:
             assert "limit=1000" in path
 
 
+def test_today_uses_latest_eastern_session_when_new_session_has_no_bars() -> None:
+    """Keep the previous session visible after the Eastern calendar rolls over."""
+    response = {"bars": [
+        {"t": "2026-12-08T14:31:00Z", "c": 103},
+        {"t": "2026-12-07T20:59:00Z", "c": 102},
+        {"t": "2026-12-07T14:30:00Z", "c": 101},
+    ]}
+    with patch("app.services.alpaca_market._get", return_value=response):
+        assert [bar["c"] for bar in alpaca_intraday_bars("AAPL", "today", "key", "secret")] == [103]
+    with patch("app.services.alpaca_market._get", return_value={"bars": response["bars"][1:]}):
+        assert [bar["c"] for bar in alpaca_intraday_bars("AAPL", "today", "key", "secret")] == [101, 102]
+
+
+def test_intraday_accepts_alpaca_null_bars() -> None:
+    """Treat Alpaca's no-trades response as an empty series."""
+    with patch("app.services.alpaca_market._get", return_value={"bars": None}):
+        assert alpaca_intraday_bars("AAPL", "today", "key", "secret") == []
+
+
 def test_alpaca_hourly_bars_use_iex_and_drop_incomplete_bar() -> None:
     """Supply completed provider hourly candles to Kronos."""
     from datetime import UTC, datetime, timedelta

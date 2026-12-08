@@ -49,6 +49,28 @@
 }
 
 @layer components {
+  .skeleton-shimmer {
+    position: relative;
+    overflow: hidden;
+  }
+
+  .skeleton-shimmer::after {
+    position: absolute;
+    inset: 0;
+    content: '';
+    background: linear-gradient(90deg, transparent 0%, #75e9dc12 35%, #a8fff34d 50%, #75e9dc12 65%, transparent 100%);
+    transform: translateX(-100%);
+    animation: skeleton-sweep 1.7s ease-in-out infinite;
+  }
+
+  @keyframes skeleton-sweep {
+    to { transform: translateX(100%); }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .skeleton-shimmer::after { animation: none; }
+  }
+
   .research-markdown {
     @apply break-words text-sm leading-7 text-[#a9b7c5];
   }

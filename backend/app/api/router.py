@@ -6,13 +6,14 @@ from decimal import Decimal
 from typing import Literal, cast
 
 from app.api.auth import csrf_protected, current_user, require_roles
-from app.api.schemas import AccountRead, BarRead, BotCreate, BotRead, KillSwitchUpdate, OrderCreate, OrderRead, OrderSubmission, PositionRead, QuoteRead, StrategyDraft, WatchlistItem, WatchlistUpdate
+from app.api.schemas import AccountRead, BarRead, BotCreate, BotRead, DiscoverRead, KillSwitchUpdate, OrderCreate, OrderRead, OrderSubmission, PositionRead, QuoteRead, StrategyDraft, WatchlistItem, WatchlistUpdate
 from app.core.config import get_settings
 from app.domain import MONEY
 from app.phase5 import advisory, summarize_symbol
 from app.services.auth import AuthenticatedUser
 from app.services.alpaca_assets import get_alpaca_asset, search_alpaca_assets
 from app.services.alpaca_market import alpaca_bars, alpaca_hourly_bars, alpaca_intraday_bars, alpaca_snapshot
+from app.services.discover import cached_discover
 from app.services.kronos_forecast import (
     MODEL_ID,
     TOKENIZER_ID,
@@ -111,7 +112,7 @@ async def create_bot(payload: BotCreate, request: Request, user: AuthenticatedUs
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     record = request.app.state.trading.repository.create_bot(
-        user.id, payload.name, payload.strategy_id, payload.symbol, {"bot_type": payload.bot_type, "fast_period": payload.fast_period, "slow_period": payload.slow_period, "quantity": str(payload.quantity), "drop_percent": str(payload.drop_percent), "frequency_count": payload.frequency_count, "frequency_unit": payload.frequency_unit}
+        user.id, payload.name, payload.strategy_id, payload.symbol, {"bot_type": payload.bot_type, "fast_period": payload.fast_period, "slow_period": payload.slow_period, "quantity": str(payload.quantity), "drop_percent": str(payload.drop_percent), "investment_amount": str(payload.investment_amount), "frequency_count": payload.frequency_count, "frequency_unit": payload.frequency_unit}
     )
     return _bot_read(record)
 
@@ -181,16 +182,32 @@ async def search_assets(q: str, _user: AuthenticatedUser = Depends(current_user)
     return {"assets": matches}
 
 
+@router.get("/discover", response_model=DiscoverRead)
+async def discover(_user: AuthenticatedUser = Depends(current_user)) -> dict[str, object]:
+    """Discover provider-sourced stock movement, trends, and news attention.
+
+    Args:
+        _user: Authenticated user required to access discovery.
+
+    Returns:
+        Three independently available Alpaca discovery sections.
+    """
+    if not settings.alpaca_api_key or not settings.alpaca_secret_key:
+        raise HTTPException(status_code=503, detail="Alpaca credentials are required for Discover")
+    bucket = int(datetime.now(UTC).timestamp()) // 300
+    return await to_thread(cached_discover, settings.alpaca_api_key, settings.alpaca_secret_key, bucket)
+
+
 @router.get("/assets/{symbol}/market")
 async def asset_market(symbol: str, _user: AuthenticatedUser = Depends(current_user)) -> dict[str, object]:
-    """Load Alpaca IEX quote and daily bars for a selected Markets ticker.
+    """Load Alpaca market data for a selected ticker.
 
     Args:
         symbol: Ticker selected from Alpaca suggestions.
         _user: Authenticated user required to access the data.
 
     Returns:
-        Quote and recent daily bars with their Alpaca source.
+        Market data with its Alpaca source.
     """
     normalized = symbol.upper()
     if not re.fullmatch(r"[A-Z0-9.\-]{1,16}", normalized):

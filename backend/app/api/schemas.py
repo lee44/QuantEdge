@@ -63,6 +63,39 @@ class BarRead(BaseModel):
     volume: int
     source: str
 
+
+class DiscoverPriceRow(BaseModel):
+    symbol: str
+    price: float
+    change_percent: float
+    volume: int | None
+    reason: str
+    as_of: datetime
+
+
+class DiscoverArticle(BaseModel):
+    headline: str
+    url: str
+    source: str
+    published_at: datetime
+
+
+class DiscoverNewsRow(BaseModel):
+    symbol: str
+    article_count: int
+    reason: str
+    as_of: datetime
+    articles: list[DiscoverArticle]
+
+
+class DiscoverRead(BaseModel):
+    source: Literal["ALPACA"]
+    as_of: datetime
+    rising_today: list[DiscoverPriceRow]
+    upward_trend: list[DiscoverPriceRow]
+    in_news: list[DiscoverNewsRow]
+    errors: dict[str, str]
+
 class WatchlistItem(BaseModel):
     model_config = {"from_attributes": True}
     symbol: str
@@ -111,28 +144,31 @@ class StrategyDraft(BaseModel):
 class BotCreate(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     bot_type: Literal["DAY_TRADING", "LONG_TERM"] = "DAY_TRADING"
-    strategy_id: Literal["ema-trend", "sma-crossover", "long-dip-buy"] = "ema-trend"
+    strategy_id: Literal["ema-trend", "sma-crossover", "long-dip-buy", "scheduled-investing"] = "ema-trend"
     symbol: str = Field(min_length=1, max_length=10, pattern=r"^[A-Za-z.]+$")
     fast_period: int = Field(default=5, ge=2, le=100)
     slow_period: int = Field(default=20, ge=3, le=365)
     quantity: Decimal = Field(default=Decimal("1"), gt=0, decimal_places=6)
     drop_percent: Decimal = Field(default=Decimal("2"), gt=0, le=50)
+    investment_amount: Decimal = Field(default=Decimal("100"), gt=0, decimal_places=2)
     frequency_count: int = Field(default=1, ge=1, le=365)
     frequency_unit: Literal["hours", "days", "weeks", "months"] = "weeks"
 
     @model_validator(mode="after")
     def periods_are_ordered(self) -> "BotCreate":
-        """Validate strategy compatibility and moving-average periods.
+        """Validate strategy compatibility, periods, and scheduled cadence.
 
         Returns:
             Validated bot creation request.
         """
         day_strategies = {"ema-trend", "sma-crossover"}
-        long_strategies = {"long-dip-buy"}
+        long_strategies = {"long-dip-buy", "scheduled-investing"}
         if self.strategy_id not in (day_strategies if self.bot_type == "DAY_TRADING" else long_strategies):
             raise ValueError("strategy_id is not supported for this bot type")
         if self.fast_period >= self.slow_period:
             raise ValueError("fast_period must be less than slow_period")
+        if self.strategy_id == "scheduled-investing" and self.frequency_unit not in {"weeks", "months"}:
+            raise ValueError("scheduled investing supports weekly or monthly purchases")
         return self
 
 class BotRead(BaseModel):

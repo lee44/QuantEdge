@@ -1,5 +1,5 @@
 'use client'
-import { Bell, Bot, ChartCandlestick, CircleDollarSign, LayoutDashboard, Settings, ShieldCheck, Activity, WalletCards, FlaskConical } from 'lucide-react'
+import { Bell, Bot, ChartCandlestick, CircleDollarSign, LayoutDashboard, Settings, ShieldCheck, WalletCards, FlaskConical, Compass } from 'lucide-react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { useQuery } from '@tanstack/react-query'
@@ -10,9 +10,9 @@ import { cn } from '@/lib/utils'
 const links = [
   ['/', 'Overview', LayoutDashboard],
   ['/markets', 'Markets', ChartCandlestick],
+  ['/discover', 'Discover', Compass],
   ['/portfolio', 'Portfolio', WalletCards],
   ['/orders', 'Orders', CircleDollarSign],
-  ['/strategies', 'Strategies', Activity],
   ['/simulations', 'Simulations', FlaskConical],
   ['/bots', 'Trading bots', Bot],
   ['/risk', 'Risk center', ShieldCheck],

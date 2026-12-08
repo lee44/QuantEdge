@@ -33,3 +33,14 @@ def test_long_term_dip_parameters_are_validated() -> None:
         BotCreate(name="Entry", symbol="AAPL", bot_type="LONG_TERM", strategy_id="long-dip-buy", drop_percent=0)
     with pytest.raises(ValidationError):
         BotCreate(name="Entry", symbol="AAPL", bot_type="LONG_TERM", strategy_id="long-dip-buy", frequency_count=0)
+
+
+def test_scheduled_investing_requires_valid_budget_and_interval() -> None:
+    """Scheduled purchases accept positive cents and weekly or monthly timing."""
+    bot = BotCreate(name="Invest", symbol="SPY", bot_type="LONG_TERM", strategy_id="scheduled-investing", investment_amount="250.00", frequency_unit="months")
+    assert str(bot.investment_amount) == "250.00"
+    for invalid in ("0", "-1", "10.001"):
+        with pytest.raises(ValidationError):
+            BotCreate(name="Invest", symbol="SPY", bot_type="LONG_TERM", strategy_id="scheduled-investing", investment_amount=invalid)
+    with pytest.raises(ValidationError):
+        BotCreate(name="Invest", symbol="SPY", bot_type="LONG_TERM", strategy_id="scheduled-investing", frequency_unit="days")

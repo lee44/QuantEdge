@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Info } from 'lucide-react'
 import { AppShell } from '@/components/app-shell'
+import { PageSkeleton } from '@/components/page-skeleton'
 import { api } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -13,12 +14,13 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 
 type BotType = 'DAY_TRADING' | 'LONG_TERM'
 type FrequencyUnit = 'hours' | 'days' | 'weeks' | 'months'
-type BotStrategy = 'ema-trend' | 'sma-crossover' | 'long-dip-buy'
+type BotStrategy = 'ema-trend' | 'sma-crossover' | 'long-dip-buy' | 'scheduled-investing'
 
 const strategyNames: Record<string, string> = {
   'ema-trend': 'EMA trend',
   'sma-crossover': 'SMA crossover',
   'long-dip-buy': 'Buy the Dip',
+  'scheduled-investing': 'Scheduled investing',
 }
 
 const strategyDescriptions: Record<BotStrategy, string> = {
@@ -28,6 +30,8 @@ const strategyDescriptions: Record<BotStrategy, string> = {
     'Fast and slow periods count completed daily closing prices; for example, 5 and 20. SMA gives each close in its period equal weight, so it reacts more gradually than EMA. The bot proposes a buy whenever the fast SMA is above the slow SMA, or a sell when it is below. Despite its name, it does not wait for a new crossover and can propose another order on a later daily bar.',
   'long-dip-buy':
     'The bot proposes a small buy when the latest completed daily close is at least the selected percentage below the prior close. The minimum interval controls how often buys may occur. It only buys and never sells.',
+  'scheduled-investing':
+    'Uses a current quote to size a whole-share buy at each weekly or monthly interval, regardless of price movement. The actual market fill may cost more or less than the selected amount. It only buys and never sells.',
 }
 
 function StrategyOption({ id }: { id: BotStrategy }) {
@@ -62,6 +66,7 @@ export default function BotsPage() {
   const [frequencyCount, setFrequencyCount] = useState('1')
   const [frequencyUnit, setFrequencyUnit] = useState<FrequencyUnit>('weeks')
   const [dropPercent, setDropPercent] = useState('2')
+  const [investmentAmount, setInvestmentAmount] = useState('100')
   const [createOpen, setCreateOpen] = useState(false)
   const [error, setError] = useState('')
   const create = useMutation({
@@ -74,6 +79,7 @@ export default function BotsPage() {
         fast_period: Number(fastPeriod),
         slow_period: Number(slowPeriod),
         drop_percent: dropPercent,
+        investment_amount: investmentAmount,
         frequency_count: Number(frequencyCount),
         frequency_unit: frequencyUnit,
         quantity,
@@ -105,8 +111,7 @@ export default function BotsPage() {
             <DialogHeader>
               <DialogTitle>Create Bot</DialogTitle>
               <DialogDescription>
-                Configure a {mode} bot. Dip-buy bots make small purchases after a daily price decline, subject to the minimum interval. Bots remain stopped until started from
-                Bot Fleet.
+                Configure a {mode} bot. Long term bots buy on a schedule or after a decline. Bots remain stopped until started from Bot Fleet.
               </DialogDescription>
             </DialogHeader>
             {error && (
@@ -124,12 +129,12 @@ export default function BotsPage() {
                 <Input className='mt-2' value={symbol} onChange={(e) => setSymbol(e.target.value.toUpperCase())} />
               </label>
               <div className={`${fieldLabelClass} sm:col-span-2`}>
-                <FieldLabel description='Day trading can buy or sell from its trend signal. Long term buys small amounts on declines and never sells.'>Bot type</FieldLabel>
+                <FieldLabel description='Day trading can buy or sell from its trend signal. Long term bots buy only.'>Bot type</FieldLabel>
                 <Select
                   value={botType}
                   onValueChange={(value: BotType) => {
                     setBotType(value)
-                    setStrategyId(value === 'DAY_TRADING' ? 'ema-trend' : 'long-dip-buy')
+                    setStrategyId(value === 'DAY_TRADING' ? 'ema-trend' : 'scheduled-investing')
                     setFastPeriod(value === 'DAY_TRADING' ? '5' : '50')
                     setSlowPeriod(value === 'DAY_TRADING' ? '20' : '200')
                   }}
@@ -144,11 +149,14 @@ export default function BotsPage() {
                 </Select>
               </div>
               {botType === 'LONG_TERM' && (
-                <p className='sm:col-span-2 text-xs text-[#7f91a5]'>Uses completed daily bars, buys only after a decline trigger, and never proposes a sell.</p>
+                <p className='sm:col-span-2 text-xs text-[#7f91a5]'>Long term bots only propose buys. Scheduled investing uses a current quote; dip buying uses completed daily bars.</p>
               )}
               <div className={fieldLabelClass}>
-                <FieldLabel description={strategyDescriptions[strategyId]}>Strategy · {strategyNames[strategyId]}</FieldLabel>
-                <Select value={strategyId} onValueChange={(value) => setStrategyId(value as BotStrategy)}>
+                <FieldLabel description={strategyDescriptions[strategyId]}>Strategy</FieldLabel>
+                <Select value={strategyId} onValueChange={(value) => {
+                  setStrategyId(value as BotStrategy)
+                  if (value === 'scheduled-investing' && !['weeks', 'months'].includes(frequencyUnit)) setFrequencyUnit('weeks')
+                }}>
                   <SelectTrigger className='mt-2' aria-label='Strategy'>
                     <SelectValue />
                   </SelectTrigger>
@@ -161,12 +169,19 @@ export default function BotsPage() {
                     ) : (
                       <>
                         <StrategyOption id='long-dip-buy' />
+                        <StrategyOption id='scheduled-investing' />
                       </>
                     )}
                   </SelectContent>
                 </Select>
               </div>
               {botType === 'LONG_TERM' ? (
+                strategyId === 'scheduled-investing' ? (
+                <label className={fieldLabelClass}>
+                  <FieldLabel description='Target dollars per purchase. A current quote determines the whole-share order size; the market fill price may vary.'>Amount per purchase ($)</FieldLabel>
+                  <Input className='mt-2' type='number' min='0.01' step='0.01' value={investmentAmount} onChange={(e) => setInvestmentAmount(e.target.value)} />
+                </label>
+                ) : (
                 <div className='sm:col-span-2 grid grid-cols-2 gap-3'>
                   <label className={fieldLabelClass}>
                     <FieldLabel description='Number of shares proposed for each order. Every order remains subject to the account risk checks.'>Quantity</FieldLabel>
@@ -177,6 +192,7 @@ export default function BotsPage() {
                     <Input className='mt-2' type='number' min='0.01' max='50' step='0.01' value={dropPercent} onChange={(e) => setDropPercent(e.target.value)} />
                   </label>
                 </div>
+                )
               ) : (
                 <label className={fieldLabelClass}>
                   <FieldLabel description='Number of shares proposed for each order. Every order remains subject to the account risk checks.'>Quantity</FieldLabel>
@@ -187,16 +203,16 @@ export default function BotsPage() {
                 <>
                   <div className='sm:col-span-2 grid grid-cols-2 gap-3'>
                     <label className={fieldLabelClass}>
-                      <FieldLabel description='The minimum elapsed interval after an accepted buy before another dip-buy order can be proposed.'>Minimum time</FieldLabel>
+                      <FieldLabel description='Elapsed interval between proposed purchases.'>{strategyId === 'scheduled-investing' ? 'Purchase every' : 'Minimum time'}</FieldLabel>
                       <Input className='mt-2' type='number' min='1' max='365' step='1' value={frequencyCount} onChange={(e) => setFrequencyCount(e.target.value)} />
                     </label>
                     <div className={fieldLabelClass}>
-                      <FieldLabel description='Calendar unit used with the minimum interval value.'>Interval unit</FieldLabel>
+                      <FieldLabel description='Calendar unit used with the interval value.'>Interval unit</FieldLabel>
                       <Select value={frequencyUnit} onValueChange={(value: FrequencyUnit) => setFrequencyUnit(value)}>
                         <SelectTrigger className='mt-2' aria-label='Interval unit'><SelectValue /></SelectTrigger>
                         <SelectContent position='popper' side='bottom' align='start' sideOffset={4} className='w-[var(--radix-select-trigger-width)]'>
-                          <SelectItem value='hours'>Hours</SelectItem>
-                          <SelectItem value='days'>Days</SelectItem>
+                          {strategyId !== 'scheduled-investing' && <SelectItem value='hours'>Hours</SelectItem>}
+                          {strategyId !== 'scheduled-investing' && <SelectItem value='days'>Days</SelectItem>}
                           <SelectItem value='weeks'>Weeks</SelectItem>
                           <SelectItem value='months'>Months</SelectItem>
                         </SelectContent>
@@ -223,14 +239,13 @@ export default function BotsPage() {
               disabled={
                 !name.trim() ||
                 !symbol.trim() ||
-                !quantity ||
-                Number(quantity) <= 0 ||
+                (strategyId !== 'scheduled-investing' && (!quantity || Number(quantity) <= 0)) ||
                 (botType === 'LONG_TERM' &&
                   (!Number.isInteger(Number(frequencyCount)) ||
                     Number(frequencyCount) < 1 ||
                     Number(frequencyCount) > 365 ||
-                    Number(dropPercent) <= 0 ||
-                    Number(dropPercent) > 50)) ||
+                    (strategyId === 'long-dip-buy' && (Number(dropPercent) <= 0 || Number(dropPercent) > 50)) ||
+                    (strategyId === 'scheduled-investing' && (!investmentAmount || !/^\d+(\.\d{1,2})?$/.test(investmentAmount) || Number(investmentAmount) < 0.01)))) ||
                 (botType === 'DAY_TRADING' &&
                   (!Number.isInteger(Number(fastPeriod)) || !Number.isInteger(Number(slowPeriod)) || Number(fastPeriod) < 2 || Number(slowPeriod) <= Number(fastPeriod))) ||
                 create.isPending
@@ -255,7 +270,7 @@ export default function BotsPage() {
           </CardHeader>
           <CardContent>
             {bots.isLoading ? (
-              <p className='text-xs text-[#7f91a5]'>Loading bots…</p>
+              <PageSkeleton />
             ) : bots.data?.length ? (
               <div>
                 {bots.data.map((bot) => (
@@ -267,9 +282,11 @@ export default function BotsPage() {
                     <span>
                       {bot.bot_type === 'LONG_TERM' ? 'Long term · Buy only' : 'Day trading'} · {bot.symbol} · {strategyNames[bot.strategy_id] ?? bot.strategy_id}
                       {bot.bot_type === 'LONG_TERM'
-                        ? ` · ${bot.parameters.drop_percent}% dip · Every ${bot.parameters.frequency_count} ${bot.parameters.frequency_unit}`
+                        ? bot.strategy_id === 'scheduled-investing'
+                          ? ` · $${bot.parameters.investment_amount} per purchase · Every ${bot.parameters.frequency_count} ${bot.parameters.frequency_unit}`
+                          : ` · ${bot.parameters.drop_percent}% dip · Every ${bot.parameters.frequency_count} ${bot.parameters.frequency_unit}`
                         : ` · ${bot.parameters.fast_period}/${bot.parameters.slow_period}`}{' '}
-                      · Qty {bot.parameters.quantity}
+                      {bot.strategy_id !== 'scheduled-investing' && ` · Qty ${bot.parameters.quantity}`}
                     </span>
                     <span className={bot.status === 'RUNNING' ? 'rounded-full bg-[#16351f] px-2 py-1 text-[#4ade80]' : 'rounded-full bg-[#111b27] px-2 py-1'}>
                       {bot.status}

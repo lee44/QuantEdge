@@ -2,6 +2,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { CircleDollarSign, Octagon, ShieldCheck } from 'lucide-react'
 import { AppShell } from '@/components/app-shell'
+import { PageSkeleton } from '@/components/page-skeleton'
 import { Phase5Activity } from '@/components/phase5-activity'
 import { api } from '@/lib/api'
 import { Button } from '@/components/ui/button'
@@ -21,6 +22,7 @@ function Overview() {
   const pnl = (account.data?.positions ?? []).reduce((sum, position) => sum + Number(position.unrealized_pl), 0)
   const isPaper = account.data?.trading_mode === 'PAPER'
   const environmentLabel = isPaper ? 'paper trading' : 'simulation'
+  if (account.isPending || orders.isPending) return <PageSkeleton />
   return (
     <div className='mx-auto max-w-[1500px] space-y-[13px] p-4 md:p-[34px]'>
       <div className='mb-2 flex items-start justify-between gap-4 md:items-end'>

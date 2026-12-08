@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { LoaderCircle, WalletCards } from 'lucide-react'
 import { useState } from 'react'
 import { AppShell } from '@/components/app-shell'
+import { PageSkeleton } from '@/components/page-skeleton'
 import { Phase5Panel } from '@/components/phase5-panel'
 import { api } from '@/lib/api'
 import { Button } from '@/components/ui/button'
@@ -47,6 +48,7 @@ export default function PortfolioPage() {
   const [researchSymbol, setResearchSymbol] = useState<string | null>(null)
   return (
     <AppShell>
+      {account.isPending ? <PageSkeleton /> : (
       <div className='mx-auto max-w-[1500px] p-4 md:p-[34px]'>
         <div className='mb-6'>
           <span className='text-xs font-extrabold tracking-[1.8px] text-[#38d6c7]'>HOLDINGS</span>
@@ -106,6 +108,7 @@ export default function PortfolioPage() {
           </DialogContent>
         </Dialog>
       </div>
+      )}
     </AppShell>
   )
 }

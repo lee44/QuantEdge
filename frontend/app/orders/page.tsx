@@ -2,6 +2,7 @@
 import { Fragment, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { AppShell } from '@/components/app-shell'
+import { PageSkeleton } from '@/components/page-skeleton'
 import { OrderTicket } from '@/components/order-ticket'
 import { api } from '@/lib/api'
 import { PageHeader, PageLayout, SectionHeading } from '@/components/page-layout'
@@ -46,7 +47,7 @@ export default function OrdersPage() {
               <SectionHeading title={paperMode ? 'Alpaca paper order history' : 'Order history'} action={<span className='text-xs text-[#7f91a5]'>{history.data?.length ?? 0} total</span>} />
           </CardHeader>
           <CardContent>
-            {(account.isPending || history.isPending) && <p className='text-sm text-[#7f91a5]'>Loading order history…</p>}
+            {(account.isPending || history.isPending) && <PageSkeleton />}
             {account.isError && <p className='text-sm text-[#fb7185]' role='alert'>{account.error.message}</p>}
             {history.isError && <p className='text-sm text-[#fb7185]' role='alert'>{history.error.message}</p>}
             {history.isSuccess && history.data.length === 0 && <p className='text-sm text-[#7f91a5]'>No orders found.</p>}

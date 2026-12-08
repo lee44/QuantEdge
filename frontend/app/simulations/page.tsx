@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import { ArrowLeft, ChevronsLeft, ChevronsRight, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Expand, FlaskConical, Info, Minimize2, Play, Plus, Trash2 } from 'lucide-react'
 import { AppShell } from '@/components/app-shell'
+import { PageSkeleton } from '@/components/page-skeleton'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
@@ -434,7 +435,7 @@ export default function SimulationsPage() {
             <CardContent>
               {error && <div role='alert' className='mb-3 rounded-md border border-[#f07f7f66] bg-[#2a1518] p-3 text-xs text-[#ffb5b5]'>{error}</div>}
               {restoring ? (
-                <div className='text-xs text-[#7f91a5]'>Loading simulation history…</div>
+                <PageSkeleton />
               ) : simulationHistory.length ? (
                 <div className='space-y-2'>
                   {simulationHistory.map((item) => {

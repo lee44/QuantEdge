@@ -1,5 +1,8 @@
+'use client'
+
 import type { AssetMarket, AlpacaFields } from '@/lib/api'
 import { Card, CardContent, CardHeader } from '@/components/ui/card'
+import { Skeleton } from '@/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { MarketChart } from '@/components/market-chart'
 
@@ -110,7 +113,7 @@ export function MarketAssetDetail({ symbol, name, data, error, loading }: Market
           </div>
         </CardHeader>
         <CardContent>
-          {loading && !data && <p className='text-sm text-[#7f91a5]'>Loading Alpaca details…</p>}
+          {loading && !data && <div role='status' aria-label='Loading Alpaca details' className='space-y-3'><span className='sr-only'>Loading Alpaca details…</span><Skeleton className='h-5 w-40' /><Skeleton className='h-48' /></div>}
           {error && <p role='alert' className='text-sm text-[#fb7185]'>{error}</p>}
           {data && <>
             <div className='flex flex-wrap items-end gap-x-5 gap-y-2'>
@@ -145,11 +148,13 @@ export function MarketAssetDetail({ symbol, name, data, error, loading }: Market
           <FieldSection title='Latest minute bar' fields={minute} />
           <FieldSection title='Snapshot metadata' fields={Object.fromEntries(Object.entries(snapshot ?? {}).filter(([, value]) => typeof value !== 'object' || value === null))} />
         </div>
-        <section className='rounded-lg border border-[#1a2937] bg-[#0a1119] p-4'>
-          <h3 className='mb-3 font-semibold text-[#dce6ee]'>Daily bar history</h3>
-          {data.bars.length ? <Table><TableHeader><TableRow>{barKeys.map((key) => <TableHead key={key}>{labels[key] ?? key} ({key})</TableHead>)}</TableRow></TableHeader><TableBody>{data.bars.map((bar, index) => <TableRow key={`${displayValue(bar.t)}-${index}`}>{barKeys.map((key) => <TableCell key={key} className='whitespace-nowrap'>{displayValue(bar[key])}</TableCell>)}</TableRow>)}</TableBody></Table> : <p className='text-sm text-[#7f91a5]'>Alpaca returned no recent daily bars.</p>}
-        </section>
-        <p className='text-xs text-[#7f91a5]'>All fields shown above come from Alpaca. IEX prices and volume reflect IEX activity, not the consolidated US market. An Alpaca asset’s tradable flag does not enable trading in this workspace.</p>
+        <details className='group rounded-lg border border-[#1a2937] bg-[#0a1119] p-4'>
+          <summary className='cursor-pointer font-semibold text-[#dce6ee] focus-visible:rounded-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#38d6c7]'>Daily Bar History</summary>
+          <div className='mt-3'>
+            {data.bars.length ? <Table><TableHeader><TableRow>{barKeys.map((key) => <TableHead key={key}>{labels[key] ?? key} ({key})</TableHead>)}</TableRow></TableHeader><TableBody>{data.bars.map((bar, index) => <TableRow key={`${displayValue(bar.t)}-${index}`}>{barKeys.map((key) => <TableCell key={key} className='whitespace-nowrap'>{displayValue(bar[key])}</TableCell>)}</TableRow>)}</TableBody></Table> : <p className='text-sm text-[#7f91a5]'>Alpaca returned no recent daily bars.</p>}
+          </div>
+        </details>
+        <p className='text-xs text-[#7f91a5]'>Market fields and prices come from Alpaca; the company overview is separately sourced. IEX prices and volume reflect IEX activity, not the consolidated US market. An Alpaca asset’s tradable flag does not enable trading in this workspace.</p>
       </>}
     </div>
   )

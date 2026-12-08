@@ -9,7 +9,7 @@ from app.domain import OrderType, Side
 from app.strategies.contracts import OrderProposal, Strategy, StrategyContext
 from app.strategies.examples import EmaTrendStrategy
 from app.strategies.catalog import SmaCrossoverStrategy
-from app.strategies.long_term import LongTermDipBuy
+from app.strategies.long_term import LongTermDipBuy, ScheduledInvesting
 from workers.locks import InMemoryBotLock
 
 
@@ -91,17 +91,34 @@ async def evaluate_persisted_bots(trading, owner: str = "local-worker") -> None:
                     reference_close = Decimal(str(parameters["last_buy_price"])) if parameters.get("last_buy_price") is not None else None
                     strategy = LongTermDipBuy(Decimal(str(parameters["drop_percent"])), quantity, reference_close)
                     bar_count = 2
+                elif bot.strategy_id == "scheduled-investing":
+                    if parameters.get("frequency_unit", "weeks") not in {"weeks", "months"}:
+                        raise ValueError("Scheduled investing requires a weekly or monthly interval")
+                    if not frequency_allows_buy(
+                        trading.repository.last_bot_buy_at(bot.user_id, bot.id),
+                        int(parameters.get("frequency_count", 1)),
+                        str(parameters.get("frequency_unit", "weeks")),
+                        datetime.now(UTC),
+                    ):
+                        trading.repository.update_bot_heartbeat(bot.id, "WAITING_FREQUENCY")
+                        continue
+                    quote = trading.market_data.get_quote(bot.symbol)
+                    strategy = ScheduledInvesting(Decimal(str(parameters["investment_amount"])), quote.ask)
+                    bar_count = 0
                 else:
                     raise ValueError(f"Unsupported long-term strategy: {bot.strategy_id}")
             else:
                 raise ValueError(f"Unsupported bot type: {bot_type}")
-            bars = tuple(trading.market_data.get_bars(bot.symbol, bar_count))
+            bars = tuple(trading.market_data.get_bars(bot.symbol, bar_count)) if bar_count else ()
             proposals: list[OrderProposal] = []
             heartbeat = evaluate_bot(bot.id, strategy, StrategyContext(bot.symbol, bars), lock, owner, proposals.append)
             proposal = proposals[0] if proposals else None
+            if bot.strategy_id == "scheduled-investing" and proposal is None:
+                trading.repository.update_bot_heartbeat(bot.id, "WAITING_PRICE")
+                continue
             if proposal is not None and bot_type == "LONG_TERM" and proposal.side is not Side.BUY:
                 raise ValueError("Long-term bots may only buy")
-            if proposal is not None and bot_type == "LONG_TERM" and not frequency_allows_buy(
+            if proposal is not None and bot_type == "LONG_TERM" and bot.strategy_id != "scheduled-investing" and not frequency_allows_buy(
                 trading.repository.last_bot_buy_at(bot.user_id, bot.id),
                 int(parameters.get("frequency_count", 1)),
                 str(parameters.get("frequency_unit", "weeks")),
@@ -110,11 +127,12 @@ async def evaluate_persisted_bots(trading, owner: str = "local-worker") -> None:
                 trading.repository.update_bot_heartbeat(bot.id, "WAITING_FREQUENCY")
                 continue
             if proposal is not None:
-                bar_key = bars[-1].timestamp.strftime("%Y%m%dT%H%M%SZ")
+                # Scheduled purchases use today's date so a stale completed bar cannot block a later interval.
+                bar_key = datetime.now(UTC).strftime("%Y%m%d") if bot.strategy_id == "scheduled-investing" else bars[-1].timestamp.strftime("%Y%m%dT%H%M%SZ")
                 order, decision, _duplicate = await trading.submit_order(
                     symbol=proposal.symbol, side=proposal.side, quantity=proposal.quantity, order_type=OrderType.MARKET, idempotency_key=f"bot:{bot.id}:{bar_key}", user_id=bot.user_id
                 )
-                if bot_type == "LONG_TERM" and decision.approved and not _duplicate:
+                if bot.strategy_id == "long-dip-buy" and decision.approved and not _duplicate:
                     parameters["last_buy_price"] = str(bars[-1].close)
                     trading.repository.update_bot_parameters(bot.id, parameters)
             trading.repository.update_bot_heartbeat(bot.id, heartbeat.state)

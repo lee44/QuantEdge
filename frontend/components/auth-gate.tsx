@@ -6,6 +6,7 @@ import { FormEvent, useState } from 'react'
 import { api } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { PageSkeleton } from '@/components/page-skeleton'
 
 export function AuthGate({ children }: { children: React.ReactNode }) {
   const client = useQueryClient()
@@ -24,7 +25,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
   if (session.isPending)
     return (
       <div className='grid min-h-screen place-items-center bg-[radial-gradient(circle_at_50%_20%,#102523_0,transparent_38%),#070b11] p-5 text-[#7f91a5]'>
-        Loading secure workspace…
+        <PageSkeleton />
       </div>
     )
   if (session.data) return children

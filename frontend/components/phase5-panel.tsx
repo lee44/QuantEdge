@@ -104,13 +104,13 @@ export function Phase5Panel({ symbol, includePosition = false }: { symbol: strin
     <div className='flex items-center gap-2'>
       <Dialog open={generateOpen} onOpenChange={setGenerateOpen}>
         <DialogTrigger asChild>
-          <Button type='button' variant='secondary' size='sm' className='shrink-0'>Generate Report</Button>
+          <Button type='button' variant='secondary' size='sm' className='shrink-0'>Generate Analysis Report</Button>
         </DialogTrigger>
         <DialogContent className='max-w-2xl'>
         <DialogHeader>
           <DialogTitle>TradingAgents research for {symbol}</DialogTitle>
           <DialogDescription>
-            Research runs in the background. You can use the site and return to View Reports for the result. {includePosition && 'The current quantity, average entry, unrealized P&L, and cash are sent from your account to TradingAgents. '}OpenAI uses paid API access; Ollama and LM Studio use the model server configured on the backend.
+            Research runs in the background. You can use the site and return to View Analysis Report for the result. {includePosition && 'The current quantity, average entry, unrealized P&L, and cash are sent from your account to TradingAgents. '}OpenAI uses paid API access; Ollama and LM Studio use the model server configured on the backend.
           </DialogDescription>
         </DialogHeader>
         <div className='space-y-2'>
@@ -133,7 +133,7 @@ export function Phase5Panel({ symbol, includePosition = false }: { symbol: strin
       <Dialog open={reportsOpen} onOpenChange={setReportsOpen}>
         <DialogTrigger asChild>
           <Button type='button' variant={latest?.status === 'SUCCEEDED' ? 'default' : 'outline'} size='sm' className='shrink-0'>
-            View Reports
+            View Analysis Report
             {(latest?.status === 'QUEUED' || latest?.status === 'RUNNING') && <span aria-label='Research in progress' className='size-2 animate-pulse rounded-full bg-[#fbbf24]' />}
             {latest?.status === 'FAILED' && <span aria-label='Latest research failed' className='size-2 rounded-full bg-[#fb7185]' />}
           </Button>
@@ -145,7 +145,7 @@ export function Phase5Panel({ symbol, includePosition = false }: { symbol: strin
           </DialogHeader>
         {jobs.isError && <p role='alert' className='mt-3 text-sm text-[#fb7185]'>{jobs.error.message}</p>}
         {jobs.isLoading && <p className='mt-3 text-sm text-[#8da0b3]'>Loading reports…</p>}
-        {jobs.data?.length === 0 && <p className='mt-3 text-sm text-[#8da0b3]'>No reports yet. Use Generate Report to start one.</p>}
+        {jobs.data?.length === 0 && <p className='mt-3 text-sm text-[#8da0b3]'>No reports yet. Use Generate Analysis Report to start one.</p>}
         {jobs.data && jobs.data.length > 0 && (
           <div className='mt-5 space-y-2'>
             <h3 className='text-sm font-semibold'>Research history</h3>
