@@ -12,7 +12,16 @@ from app.domain import MONEY
 from app.phase5 import advisory, summarize_symbol
 from app.services.auth import AuthenticatedUser
 from app.services.alpaca_assets import get_alpaca_asset, search_alpaca_assets
-from app.services.alpaca_market import alpaca_bars, alpaca_intraday_bars, alpaca_snapshot
+from app.services.alpaca_market import alpaca_bars, alpaca_hourly_bars, alpaca_intraday_bars, alpaca_snapshot
+from app.services.kronos_forecast import (
+    MODEL_ID,
+    TOKENIZER_ID,
+    KronosInferenceError,
+    KronosUnavailable,
+    alpaca_future_hours,
+    alpaca_future_sessions,
+    run_forecast,
+)
 from app.services.trading import TradingService
 from app.services.research_jobs import create_job, execute_job, expire_stale_jobs, job_view
 from app.models import PortfolioResearchJobRecord, ResearchJobRecord
@@ -32,6 +41,26 @@ class TradingAgentsRequest(BaseModel):
     analysis_date: date = Field(default_factory=lambda: datetime.now(UTC).date())
     provider: Literal["openai", "tauric", "ollama", "lm_studio"]
     include_position: bool = False
+
+
+class KronosBarRead(BaseModel):
+    t: datetime
+    o: float
+    h: float
+    low: float = Field(alias="l")
+    c: float
+    v: float
+
+
+class KronosForecastRead(BaseModel):
+    symbol: str
+    source: Literal["ALPACA_IEX"]
+    model: str
+    tokenizer: str
+    generated_at: datetime
+    input_end: datetime
+    interval: Literal["1d", "1h"]
+    bars: list[KronosBarRead]
 
 
 router = APIRouter()
@@ -200,6 +229,64 @@ async def asset_intraday_bars(
     except (OSError, ValueError, KeyError) as exc:
         raise HTTPException(status_code=502, detail="Alpaca intraday data is unavailable") from exc
     return {"symbol": normalized, "period": period, "source": "ALPACA_IEX", "bars": bars}
+
+
+@router.get("/assets/{symbol}/market/forecast", response_model=KronosForecastRead)
+async def asset_market_forecast(
+    symbol: str,
+    steps: int = Query(default=5, ge=1, le=30),
+    interval: Literal["1d", "1h"] = "1d",
+    _user: AuthenticatedUser = Depends(current_user),
+) -> dict[str, object]:
+    """Generate an on-demand Kronos forecast from Alpaca IEX bars.
+
+    Args:
+        symbol: Validated selected Markets ticker.
+        steps: Number of future US equity sessions or hours.
+        interval: Daily or hourly bar cadence.
+        _user: Authenticated user required to request inference.
+
+    Returns:
+        Forecast candles and explicit source and model metadata.
+    """
+    normalized = symbol.upper()
+    if not re.fullmatch(r"[A-Z0-9.\-]{1,16}", normalized):
+        raise HTTPException(status_code=422, detail="Invalid ticker symbol")
+    if not settings.kronos_source_dir:
+        raise HTTPException(status_code=503, detail="Kronos source is not configured")
+    if not settings.alpaca_api_key or not settings.alpaca_secret_key:
+        raise HTTPException(status_code=503, detail="Alpaca credentials are required for Kronos forecasts")
+    try:
+        history = await to_thread(
+            alpaca_hourly_bars if interval == "1h" else alpaca_bars,
+            normalized, settings.alpaca_api_key, settings.alpaca_secret_key,
+        )
+        if len(history) < 32:
+            raise HTTPException(status_code=422, detail=f"At least 32 Alpaca IEX {'hourly' if interval == '1h' else 'daily'} bars are required")
+        input_end = datetime.fromisoformat(str(history[-1]["t"]).replace("Z", "+00:00")).astimezone(UTC)
+        if interval == "1h":
+            future = await to_thread(alpaca_future_hours, input_end, steps, settings.alpaca_api_key, settings.alpaca_secret_key)
+        else:
+            future = await to_thread(alpaca_future_sessions, input_end.date(), steps, settings.alpaca_api_key, settings.alpaca_secret_key)
+        predicted = await to_thread(run_forecast, history, future, settings.kronos_source_dir, interval)
+    except HTTPException:
+        raise
+    except KronosUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except KronosInferenceError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise HTTPException(status_code=502, detail="Alpaca forecast inputs are unavailable") from exc
+    return {
+        "symbol": normalized,
+        "source": "ALPACA_IEX",
+        "model": MODEL_ID,
+        "tokenizer": TOKENIZER_ID,
+        "generated_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+        "input_end": input_end.isoformat().replace("+00:00", "Z"),
+        "interval": interval,
+        "bars": predicted,
+    }
 
 
 @router.get("/watchlist", response_model=list[WatchlistItem])

@@ -2,7 +2,7 @@
 
 from unittest.mock import patch
 
-from app.services.alpaca_market import alpaca_bars, alpaca_intraday_bars, alpaca_quote, alpaca_snapshot
+from app.services.alpaca_market import alpaca_bars, alpaca_hourly_bars, alpaca_intraday_bars, alpaca_quote, alpaca_snapshot
 
 
 def test_alpaca_quote_reads_iex_bid_and_ask() -> None:
@@ -40,3 +40,23 @@ def test_alpaca_intraday_bars_use_iex_and_short_period_timeframes() -> None:
             assert f"timeframe={timeframe}" in path
             assert "feed=iex" in path
             assert "limit=1000" in path
+
+
+def test_alpaca_hourly_bars_use_iex_and_drop_incomplete_bar() -> None:
+    """Supply completed provider hourly candles to Kronos."""
+    from datetime import UTC, datetime, timedelta
+    from zoneinfo import ZoneInfo
+
+    now = datetime.now(UTC)
+    eastern = ZoneInfo("America/New_York")
+    session = now.astimezone(eastern) - timedelta(days=1)
+    while session.weekday() >= 5:
+        session -= timedelta(days=1)
+    complete = session.replace(hour=10, minute=0, second=0, microsecond=0).astimezone(UTC)
+    incomplete = now.replace(minute=0, second=0, microsecond=0)
+    response = {"bars": [{"t": incomplete.isoformat(), "c": 103}, {"t": complete.isoformat(), "c": 101}]}
+    with patch("app.services.alpaca_market._get", return_value=response) as get:
+        bars = alpaca_hourly_bars("AAPL", "key", "secret")
+    assert [bar["c"] for bar in bars] == [101]
+    assert "timeframe=1Hour" in get.call_args.args[0]
+    assert "feed=iex" in get.call_args.args[0]

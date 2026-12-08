@@ -33,6 +33,7 @@ class Settings(BaseSettings):
     redis_url: str | None = None
     alpaca_api_key: str | None = None
     alpaca_secret_key: str | None = None
+    kronos_source_dir: str | None = None
     openai_api_key: SecretStr | None = None
     tauric_api_key: SecretStr | None = None
     tradingagents_openai_model: str = "openai/gpt-4.1"

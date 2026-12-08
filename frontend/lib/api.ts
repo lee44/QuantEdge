@@ -27,6 +27,7 @@ export type AssetSearch = { assets: Array<{ symbol: string; name: string }> };
 export type AlpacaFields = Record<string, unknown>;
 export type AssetMarket = { symbol: string; source: string; asset: AlpacaFields; snapshot: AlpacaFields; bars: AlpacaFields[] };
 export type AssetIntraday = { symbol: string; period: 'today' | '7d'; source: string; bars: AlpacaFields[] };
+export type AssetForecast = { symbol: string; source: 'ALPACA_IEX'; model: string; tokenizer: string; interval: '1d' | '1h'; generated_at: string; input_end: string; bars: Array<{ t: string; o: number; h: number; l: number; c: number; v: number }> };
 export type Bar = { symbol: string; timestamp: string; open: string; high: string; low: string; close: string; volume: number; source: string };
 export type WatchlistItem = { symbol: string; created_at: string };
 export type Order = {
@@ -94,6 +95,7 @@ export const api = {
   searchAssets: (query: string) => request<AssetSearch>(`/assets/search?q=${encodeURIComponent(query)}`),
   assetMarket: (symbol: string) => request<AssetMarket>(`/assets/${encodeURIComponent(symbol)}/market`),
   assetIntraday: (symbol: string, period: 'today' | '7d') => request<AssetIntraday>(`/assets/${encodeURIComponent(symbol)}/market/intraday?period=${period}`),
+  assetForecast: (symbol: string, steps = 5, interval: '1d' | '1h' = '1d') => request<AssetForecast>(`/assets/${encodeURIComponent(symbol)}/market/forecast?steps=${steps}&interval=${interval}`),
   quote: (symbol: string) => request<Quote>(`/quotes/${symbol}`),
   bars: (symbol: string, limit = 30) => request<Bar[]>(`/bars/${symbol}?limit=${limit}`),
   watchlist: () => request<WatchlistItem[]>("/watchlist"),

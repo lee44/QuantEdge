@@ -27,6 +27,27 @@
   }
 }
 
+/* Radix hides Select viewport scrollbars; expose this one for the 30 forecast choices. */
+[data-radix-select-viewport].forecast-steps-viewport {
+  overflow-y: scroll !important;
+  scrollbar-width: thin !important;
+  scrollbar-color: #7f91a5 #0d141d !important;
+}
+
+[data-radix-select-viewport].forecast-steps-viewport::-webkit-scrollbar {
+  display: block !important;
+  width: 8px;
+}
+
+[data-radix-select-viewport].forecast-steps-viewport::-webkit-scrollbar-track {
+  background: #0d141d;
+}
+
+[data-radix-select-viewport].forecast-steps-viewport::-webkit-scrollbar-thumb {
+  border-radius: 9999px;
+  background: #7f91a5;
+}
+
 @layer components {
   .research-markdown {
     @apply break-words text-sm leading-7 text-[#a9b7c5];

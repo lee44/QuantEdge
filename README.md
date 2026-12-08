@@ -64,6 +64,15 @@ npm run dev
 
 Open <http://localhost:3000>. API documentation is at <http://localhost:8000/docs>.
 
+### Optional Kronos Markets forecast
+
+The Markets chart can request a five session daily candle forecast from Kronos-mini. Historical candles come from Alpaca IEX; forecast candles are model predictions. This feature does not submit orders and is optional for simulation.
+Kronos predicts candle fields independently; QuantEdge expands predicted high and low when needed so each candle contains its predicted open and close.
+
+On the backend host, install the optional dependencies with `python -m pip install -e ".[kronos]"` from `backend`, then clone the [Kronos source](https://github.com/shiyu-coder/Kronos) at a reviewed revision. Set `KRONOS_SOURCE_DIR` to that checkout's absolute path in `backend/.env` or the backend process environment. The backend loads the model and tokenizer from the Hugging Face Hub on first forecast, so that first request needs network access and may take longer. The source checkout and model weights are not committed to QuantEdge. Alpaca credentials (`ALPACA_API_KEY` and `ALPACA_SECRET_KEY`) are required for this Markets feature; brokerage credentials remain on the backend.
+
+Kronos's inference dependencies are optional; ordinary simulation does not install PyTorch. If Kronos is not configured, the forecast button reports the setup error while the ordinary Markets graph remains available.
+
 ### Optional TradingAgents research reports
 
 After choosing a ticker on Markets, the Generate report dialog runs the installed TradingAgents Python package with OpenAI, Ollama, or LM Studio. TradingAgents provides the research and cites its data sources. This flow is separate from QuantEdge's simulated advisory data and cannot submit orders. OpenAI provider calls may incur charges. QuantEdge simulation works without this setup.
