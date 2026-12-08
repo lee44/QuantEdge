@@ -62,7 +62,7 @@ Current verification: watchlists are persisted per user with API coverage, histo
 - [x] Proposal-only strategy builder with validated parameters
 - [x] Advisory analysis endpoint and dashboard panel, isolated from execution permissions
 - [x] Optional TradingAgents Python research using OpenAI, Ollama, or LM Studio, with separate Generate Report and View Reports actions, persisted background jobs, and user-scoped history, isolated from order submission; model-server runs pending validation
-- [x] Optional, on-demand Kronos-mini Markets daily and hourly forecasts from Alpaca IEX candles; Today uses completed hourly history and future market-hour timestamps, with chart overlay and forecast panel. Focused backend tests and frontend typecheck pass; model runtime and browser validation pending
+- [x] Optional, on-demand Kronos-base Markets daily and hourly forecasts from Alpaca IEX candles; Today uses completed hourly history and future market-hour timestamps, with chart overlay and forecast panel. Focused backend tests, targeted lint and type checks, and frontend typecheck pass; model runtime and browser validation pending
 - [x] User-scoped notifications
 - [x] Read-only user-scoped audit history UI
 - [x] Persisted-snapshot performance summary and dashboard UI

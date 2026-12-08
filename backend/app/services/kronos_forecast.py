@@ -12,8 +12,8 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
 
-MODEL_ID = "NeoQuasar/Kronos-mini"
-TOKENIZER_ID = "NeoQuasar/Kronos-Tokenizer-2k"
+MODEL_ID = "NeoQuasar/Kronos-base"
+TOKENIZER_ID = "NeoQuasar/Kronos-Tokenizer-base"
 _model_lock = Lock()
 _inference_slot = BoundedSemaphore(1)
 _predictor: object | None = None
@@ -110,7 +110,7 @@ def alpaca_future_hours(after: datetime, steps: int, api_key: str, secret_key: s
 
 
 def _load_predictor(source: str | None) -> object:
-    """Load and cache the configured local Kronos source and public mini weights.
+    """Load and cache the configured local Kronos source and public base weights.
 
     Args:
         source: Operator-configured local Kronos checkout path.
@@ -138,7 +138,7 @@ def _load_predictor(source: str | None) -> object:
                 raise KronosUnavailable("Configured Kronos source conflicts with another model module")
             tokenizer = kronos.KronosTokenizer.from_pretrained(TOKENIZER_ID)
             model = kronos.Kronos.from_pretrained(MODEL_ID)
-            predictor = kronos.KronosPredictor(model, tokenizer, max_context=2048)
+            predictor = kronos.KronosPredictor(model, tokenizer, max_context=512)
         except KronosUnavailable:
             raise
         except ImportError as exc:

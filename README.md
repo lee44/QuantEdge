@@ -66,7 +66,7 @@ Open <http://localhost:3000>. API documentation is at <http://localhost:8000/doc
 
 ### Optional Kronos Markets forecast
 
-The Markets chart can request a five session daily candle forecast from Kronos-mini. Historical candles come from Alpaca IEX; forecast candles are model predictions. This feature does not submit orders and is optional for simulation.
+The Markets chart can request a five session daily candle forecast from Kronos-base. Historical candles come from Alpaca IEX; forecast candles are model predictions. This feature does not submit orders and is optional for simulation.
 Kronos predicts candle fields independently; QuantEdge expands predicted high and low when needed so each candle contains its predicted open and close.
 
 On the backend host, install the optional dependencies with `python -m pip install -e ".[kronos]"` from `backend`, then clone the [Kronos source](https://github.com/shiyu-coder/Kronos) at a reviewed revision. Set `KRONOS_SOURCE_DIR` to that checkout's absolute path in `backend/.env` or the backend process environment. The backend loads the model and tokenizer from the Hugging Face Hub on first forecast, so that first request needs network access and may take longer. The source checkout and model weights are not committed to QuantEdge. Alpaca credentials (`ALPACA_API_KEY` and `ALPACA_SECRET_KEY`) are required for this Markets feature; brokerage credentials remain on the backend.
