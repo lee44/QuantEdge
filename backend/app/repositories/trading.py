@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -79,7 +80,7 @@ class TradingRepository:
 
     def list_running_bots(self) -> list[BotRecord]:
         with self.factory() as session:
-            return list(session.scalars(select(BotRecord).where(BotRecord.status == "RUNNING")).all())
+            return list(session.scalars(select(BotRecord).where(BotRecord.status == "RUNNING", BotRecord.environment == self.environment)).all())
 
     def update_bot_heartbeat(self, bot_id: str, state: str, error: str | None = None) -> None:
         with self.factory.begin() as session:
@@ -94,9 +95,49 @@ class TradingRepository:
             record = BotRecord(user_id=user_id, name=name.strip(), strategy_id=strategy_id, symbol=symbol.upper().strip(), parameters_json=json.dumps(parameters, default=str), environment=self.environment, status="STOPPED")
             session.add(record); session.flush(); return record
 
+    def update_bot_parameters(self, bot_id: str, parameters: dict[str, object]) -> None:
+        """Persist mutable strategy state for a bot.
+
+        Args:
+            bot_id: Bot identifier.
+            parameters: Complete bot parameter and state mapping.
+        """
+        with self.factory.begin() as session:
+            record = session.get(BotRecord, bot_id)
+            if record is not None and record.environment == self.environment:
+                record.parameters_json = json.dumps(parameters, default=str)
+
+    def last_bot_buy_at(self, user_id: str, bot_id: str) -> datetime | None:
+        """Find the latest accepted bot buy in the active environment.
+
+        Args:
+            user_id: Bot owner's identifier.
+            bot_id: Bot identifier embedded in its order idempotency key.
+
+        Returns:
+            The UTC order submission time, or none when no accepted buy exists.
+        """
+        with self.factory() as session:
+            created_at = session.scalar(
+                select(OrderRecord.created_at)
+                .join(AccountRecord, OrderRecord.account_id == AccountRecord.id)
+                .where(
+                    AccountRecord.user_id == user_id,
+                    AccountRecord.environment == self.environment,
+                    OrderRecord.idempotency_key.startswith(f"bot:{bot_id}:"),
+                    OrderRecord.side == Side.BUY.value,
+                    OrderRecord.status.in_((OrderStatus.SUBMITTED.value, OrderStatus.UNKNOWN.value, OrderStatus.FILLED.value, OrderStatus.ACCEPTED.value)),
+                )
+                .order_by(OrderRecord.created_at.desc())
+                .limit(1)
+            )
+            if created_at is None:
+                return None
+            return created_at.replace(tzinfo=UTC) if created_at.tzinfo is None else created_at.astimezone(UTC)
+
     def set_bot_status(self, user_id: str, bot_id: str, status: str) -> BotRecord | None:
         with self.factory.begin() as session:
-            record = session.scalar(select(BotRecord).where(BotRecord.user_id == user_id, BotRecord.id == bot_id))
+            record = session.scalar(select(BotRecord).where(BotRecord.user_id == user_id, BotRecord.id == bot_id, BotRecord.environment == self.environment))
             if record is None: return None
             record.status = status; record.last_error = None
             session.flush(); return record
@@ -145,7 +186,7 @@ class TradingRepository:
 
     def pending_orders(self) -> list[tuple[str, Order]]:
         with self.factory() as session:
-            rows = session.execute(select(AccountRecord.user_id, OrderRecord).join(OrderRecord).where(OrderRecord.status.in_([OrderStatus.SUBMITTED.value, OrderStatus.UNKNOWN.value]))).all()
+            rows = session.execute(select(AccountRecord.user_id, OrderRecord).join(OrderRecord).where(AccountRecord.environment == self.environment, OrderRecord.status.in_([OrderStatus.SUBMITTED.value, OrderStatus.UNKNOWN.value]))).all()
             return [(user_id, self._to_domain(order)) for user_id, order in rows]
 
     def apply_fill(self, user_id: str, order: Order, quantity, price, execution_id: str | None) -> None:

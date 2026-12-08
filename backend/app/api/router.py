@@ -68,12 +68,22 @@ settings = get_settings()
 
 
 def _bot_read(record) -> BotRead:
+    """Serialize a persisted bot, including legacy day trading records.
+
+    Args:
+        record: Database bot record.
+
+    Returns:
+        API representation of the bot.
+    """
+    parameters = json.loads(record.parameters_json)
     return BotRead(
         id=record.id,
         name=record.name,
         strategy_id=record.strategy_id,
         symbol=record.symbol,
-        parameters=json.loads(record.parameters_json),
+        parameters=parameters,
+        bot_type=parameters.get("bot_type", "DAY_TRADING"),
         environment=record.environment,
         status=record.status,
         last_state=record.last_state,
@@ -86,19 +96,22 @@ def _bot_read(record) -> BotRead:
 
 @router.get("/bots", response_model=list[BotRead])
 async def bots(request: Request, user: AuthenticatedUser = Depends(current_user)) -> list[BotRead]:
-    return [_bot_read(item) for item in request.app.state.trading.repository.list_bots(user.id)]
+    return [_bot_read(item) for item in request.app.state.trading.repository.list_bots(user.id) if item.environment == request.app.state.trading.environment]
 
 
 @router.post("/bots", response_model=BotRead, status_code=status.HTTP_201_CREATED)
 async def create_bot(payload: BotCreate, request: Request, user: AuthenticatedUser = Depends(require_roles("ADMIN", "TRADER")), _csrf: None = Depends(csrf_protected)) -> BotRead:
-    if request.app.state.trading.environment != "SIMULATION":
-        raise HTTPException(status_code=409, detail="Trading bots are currently simulation-only")
+    if request.app.state.trading.environment not in {"SIMULATION", "PAPER"}:
+        raise HTTPException(status_code=409, detail="Trading bots require simulation or Alpaca paper mode")
     try:
-        request.app.state.market_data.get_quote(payload.symbol)
+        if request.app.state.trading.environment == "PAPER":
+            request.app.state.market_data.get_quote(payload.symbol, require_fresh=False)
+        else:
+            request.app.state.market_data.get_quote(payload.symbol)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     record = request.app.state.trading.repository.create_bot(
-        user.id, payload.name, payload.strategy_id, payload.symbol, {"fast_period": payload.fast_period, "slow_period": payload.slow_period, "quantity": str(payload.quantity)}
+        user.id, payload.name, payload.strategy_id, payload.symbol, {"bot_type": payload.bot_type, "fast_period": payload.fast_period, "slow_period": payload.slow_period, "quantity": str(payload.quantity), "drop_percent": str(payload.drop_percent), "frequency_count": payload.frequency_count, "frequency_unit": payload.frequency_unit}
     )
     return _bot_read(record)
 
@@ -538,7 +551,10 @@ async def account(request: Request, user: AuthenticatedUser = Depends(current_us
     positions = []
     positions_value = Decimal("0")
     for position in broker_account.positions.values():
-        price = request.app.state.market_data.get_quote(position.symbol).last
+        if service.environment == "PAPER":
+            price = request.app.state.market_data.get_quote(position.symbol, require_fresh=False).last
+        else:
+            price = request.app.state.market_data.get_quote(position.symbol).last
         value = position.market_value(price)
         positions_value += value
         positions.append(

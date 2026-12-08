@@ -1,5 +1,6 @@
 from datetime import datetime
 from decimal import Decimal
+from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -109,14 +110,27 @@ class StrategyDraft(BaseModel):
 
 class BotCreate(BaseModel):
     name: str = Field(min_length=1, max_length=80)
-    strategy_id: str = Field(default="ema-trend", pattern=r"^ema-trend$")
+    bot_type: Literal["DAY_TRADING", "LONG_TERM"] = "DAY_TRADING"
+    strategy_id: Literal["ema-trend", "sma-crossover", "long-dip-buy"] = "ema-trend"
     symbol: str = Field(min_length=1, max_length=10, pattern=r"^[A-Za-z.]+$")
     fast_period: int = Field(default=5, ge=2, le=100)
     slow_period: int = Field(default=20, ge=3, le=365)
     quantity: Decimal = Field(default=Decimal("1"), gt=0, decimal_places=6)
+    drop_percent: Decimal = Field(default=Decimal("2"), gt=0, le=50)
+    frequency_count: int = Field(default=1, ge=1, le=365)
+    frequency_unit: Literal["hours", "days", "weeks", "months"] = "weeks"
 
     @model_validator(mode="after")
     def periods_are_ordered(self) -> "BotCreate":
+        """Validate strategy compatibility and moving-average periods.
+
+        Returns:
+            Validated bot creation request.
+        """
+        day_strategies = {"ema-trend", "sma-crossover"}
+        long_strategies = {"long-dip-buy"}
+        if self.strategy_id not in (day_strategies if self.bot_type == "DAY_TRADING" else long_strategies):
+            raise ValueError("strategy_id is not supported for this bot type")
         if self.fast_period >= self.slow_period:
             raise ValueError("fast_period must be less than slow_period")
         return self
@@ -125,6 +139,7 @@ class BotRead(BaseModel):
     id: str
     name: str
     strategy_id: str
+    bot_type: Literal["DAY_TRADING", "LONG_TERM"]
     symbol: str
     parameters: dict[str, object]
     environment: str

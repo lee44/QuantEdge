@@ -4,6 +4,7 @@ from app.domain import MONEY, Account, Order, OrderStatus, Position, Side
 
 
 class SimulatedBroker:
+    environment = "SIMULATION"
     def __init__(self) -> None:
         self.account = Account()
 

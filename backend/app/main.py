@@ -16,12 +16,15 @@ from app.api.auth import router as auth_router
 from app.api.router import router
 from app.api.simulations import router as simulations_router
 from app.brokers.alpaca_paper import AlpacaPaperAdapter
+from app.brokers.base import BrokerAdapter
 from app.brokers.simulation import SimulatedBroker
 from app.core.config import get_settings
 from app.database import create_database_engine, create_session_factory, initialize_database
 from app.market_data.cache import QuoteCache
 from app.market_data.huggingface import HuggingFaceMarketData
 from app.market_data.simulation import SimulatedMarketData
+from app.market_data.alpaca_paper import AlpacaPaperMarketData
+from app.market_data.base import MarketData
 from app.realtime import EventHub
 from app.repositories.trading import TradingRepository
 from app.risk.service import RiskService
@@ -43,7 +46,7 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
     initialize_database(engine)
     session_factory = create_session_factory(engine)
     simulated_market_data = SimulatedMarketData()
-    market_data = HuggingFaceMarketData(settings.huggingface_market_data_path, simulated_market_data) if settings.huggingface_market_data_path else simulated_market_data
+    market_data: MarketData = HuggingFaceMarketData(settings.huggingface_market_data_path, simulated_market_data) if settings.huggingface_market_data_path else simulated_market_data
     risk = RiskService(
         max_order_notional=Decimal(settings.max_order_notional),
         max_position_percent=Decimal(settings.max_position_percent),
@@ -59,10 +62,12 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
     # Simulation is the safe default and does not require external credentials.
     # Paper mode is selected only by backend configuration, never by a frontend
     # control, and uses a separate repository environment for its ledger records.
-    broker = SimulatedBroker()
+    broker: BrokerAdapter = SimulatedBroker()
     environment = "SIMULATION"
     if settings.trading_mode == "paper":
         broker = AlpacaPaperAdapter(api_key=settings.alpaca_api_key or "", secret_key=settings.alpaca_secret_key or "")
+        market_data = AlpacaPaperMarketData(settings.alpaca_api_key or "", settings.alpaca_secret_key or "")
+        app.state.market_data = market_data
         environment = "PAPER"
     app.state.trading = TradingService(market_data, broker, risk, TradingRepository(session_factory, environment), events.publish, environment=environment)
 
@@ -72,7 +77,7 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
         """Evaluate bots periodically."""
         while True:
             await asyncio.sleep(60)
-            if environment == "SIMULATION":
+            if environment in {"SIMULATION", "PAPER"}:
                 await evaluate_persisted_bots(app.state.trading)
 
     app.state.bot_task = asyncio.create_task(evaluate_bots_periodically())

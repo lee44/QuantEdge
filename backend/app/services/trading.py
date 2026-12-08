@@ -6,7 +6,7 @@ from decimal import Decimal
 
 from app.brokers.base import BrokerAdapter
 from app.domain import MONEY, Account, Order, OrderStatus, OrderType, Side
-from app.market_data.simulation import SimulatedMarketData
+from app.market_data.base import MarketData
 from app.repositories.trading import TradingRepository
 from app.risk.service import RiskDecision, RiskService
 
@@ -16,7 +16,7 @@ EventPublisher = Callable[[dict[str, object]], Awaitable[None]]
 class TradingService:
     def __init__(
         self,
-        market_data: SimulatedMarketData,
+        market_data: MarketData,
         broker: BrokerAdapter,
         risk: RiskService,
         repository: TradingRepository,
@@ -119,14 +119,18 @@ class TradingService:
             limit_price=limit_price,
         )
         account, kill_switch = self.repository.load_account(user_id)
-        self.broker.account = account
+        if self.environment == "PAPER":
+            risk_account = self.broker.account()  # type: ignore[attr-defined]
+        else:
+            self.broker.account = account  # type: ignore[attr-defined]
+            risk_account = account
         self.risk.kill_switch_active = kill_switch
         price = quote.ask if side is Side.BUY else quote.bid
         profile = self.repository.risk_profile(user_id)
         decision = (
-            self.risk.evaluate(order, price, account, limits=profile, open_order_count=self.repository.open_order_count(user_id))
+            self.risk.evaluate(order, price, risk_account, limits=profile, open_order_count=self.repository.open_order_count(user_id))
             if profile
-            else self.risk.evaluate(order, price, account, open_order_count=self.repository.open_order_count(user_id))
+            else self.risk.evaluate(order, price, risk_account, open_order_count=self.repository.open_order_count(user_id))
         )
         if not decision.approved:
             order.status = OrderStatus.RISK_REJECTED
@@ -140,7 +144,7 @@ class TradingService:
             else:
                 order.broker_order_id = self.broker.submit(order, idempotency_key=idempotency_key)
                 order.status = OrderStatus.SUBMITTED
-        self.repository.save(user_id, order, self.broker.account, "order.updated", risk_approved=decision.approved, risk_reasons=decision.reasons)
+        self.repository.save(user_id, order, account, "order.updated", risk_approved=decision.approved, risk_reasons=decision.reasons)
         await self.publish({"type": "order.updated", "user_id": user_id, "order_id": order.id, "status": order.status.value})
         return order, decision, False
 
