@@ -6,14 +6,13 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Literal
 
-from workers.tasks import evaluate_persisted_bots
-
 # Allow this module to be started directly from VS Code's "Run Python File".
 # When Python executes app/main.py, it puts app/ on sys.path instead of the
 # backend directory that contains the app package.
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from workers.tasks import evaluate_persisted_bots
 from app.api.auth import router as auth_router
 from app.api.credentials import router as credentials_router
 from app.api.trading_environment import router as trading_environment_router

@@ -12,6 +12,7 @@ import { Card, CardContent, CardHeader } from '@/components/ui/card'
 import { api } from '@/lib/api'
 
 const strategies = [
+  ['ema-trend', 'EMA crossover', 'Compares a fast and slow exponential moving average.'],
   ['sma-crossover', 'SMA crossover', 'Compares fast and slow simple moving averages to follow broad trends.'],
   ['rsi-reversion', 'RSI mean reversion', 'Looks for oversold and overbought conditions that may revert.'],
   ['macd-trend', 'MACD trend', 'Measures momentum using fast, slow, and signal moving averages.'],
@@ -21,7 +22,7 @@ const strategies = [
   ['volume-confirmed', 'Volume confirmation', 'Requires stronger-than-usual volume to confirm a move.'],
   ['atr-volatility', 'ATR volatility sizing', 'Uses volatility to scale position size and manage risk.'],
   ['pairs-spread', 'Pairs/statistical arbitrage', 'Trades the spread between historically related assets.'],
-  ['ml-extension', 'Machine-learning extension', 'A guarded slot for out-of-sample model predictions.'],
+  ['ml-extension', 'Machine-learning extension', 'A guarded slot for out-of-sample model predictions. Configure this later.', false],
 ] as const
 
 type Strategy = (typeof strategies)[number]
@@ -50,7 +51,18 @@ type SimulationRun = {
   }>
 }
 
-const strategyLabels: Record<string, string> = { 'ema-trend': 'EMA crossover' }
+const strategyLabels: Record<string, string> = Object.fromEntries(strategies.map(([id, label]) => [id, label]))
+
+const numericParameterDefaults: Record<string, Record<string, string>> = {
+  'rsi-reversion': { period: '14', oversold: '30', overbought: '70' },
+  'macd-trend': { fast_period: '12', slow_period: '26', signal_period: '9' },
+  'bollinger-reversion': { period: '20', standard_deviations: '2' },
+  momentum: { lookback_period: '20' },
+  breakout: { lookback_period: '20' },
+  'volume-confirmed': { lookback_period: '20', volume_multiplier: '1.5' },
+  'atr-volatility': { atr_period: '14', risk_multiplier: '1' },
+  'pairs-spread': { lookback_period: '20', entry_zscore: '2', exit_zscore: '0.5' },
+}
 
 function InfoLabel({ label, description }: { label: string; description: string }) {
   return (
@@ -216,6 +228,47 @@ function PeriodPairs({ fastPeriods, slowPeriods, onChange }: { fastPeriods: stri
   )
 }
 
+/** Render the parameter controls for the selected strategy.
+ *
+ * Args:
+ *   strategyId: Identifier for the selected strategy.
+ *   fastPeriods: EMA or SMA short-period values.
+ *   slowPeriods: EMA or SMA long-period values.
+ *   onPeriodsChange: Callback for paired moving-average values.
+ *   values: String values for the selected strategy's scalar parameters.
+ *   onValueChange: Callback for a scalar parameter update.
+ *
+ * Returns:
+ *   The strategy-specific parameter controls.
+ */
+function StrategyParameters({ strategyId, fastPeriods, slowPeriods, onPeriodsChange, values, onValueChange }: {
+  strategyId: string
+  fastPeriods: string[]
+  slowPeriods: string[]
+  onPeriodsChange: (fast: string[], slow: string[]) => void
+  values: Record<string, string>
+  onValueChange: (key: string, value: string) => void
+}) {
+  if (strategyId === 'ema-trend' || strategyId === 'sma-crossover') {
+    return <PeriodPairs fastPeriods={fastPeriods} slowPeriods={slowPeriods} onChange={onPeriodsChange} />
+  }
+
+  const fields = Object.keys(numericParameterDefaults[strategyId] ?? {})
+  return (
+    <div className={fieldLabelClass}>
+      <span>{strategyLabels[strategyId] ?? 'Strategy'} parameters</span>
+      <div className='mt-2 grid gap-3 sm:grid-cols-3'>
+        {fields.map((key) => (
+          <label key={key} className='text-xs font-semibold text-[#b9d7d3]'>
+            {key.replaceAll('_', ' ')}
+            <Input type='number' min='0' step='any' className='mt-1' value={values[key] ?? ''} onChange={(event) => onValueChange(key, event.target.value)} />
+          </label>
+        ))}
+      </div>
+    </div>
+  )
+}
+
 /** Render simulation history and the new simulation and results dialogs.
  *
  * Returns:
@@ -225,6 +278,7 @@ export default function SimulationsPage() {
   const [open, setOpen] = useState(false)
   const [step, setStep] = useState<1 | 2>(1)
   const [draftStrategy, setDraftStrategy] = useState<Strategy | null>(null)
+  const [timeframe, setTimeframe] = useState<'intraday' | 'daily'>('intraday')
   const [strategy, setStrategy] = useState<Strategy | null>(null)
   const [symbols, setSymbols] = useState('AAPL')
   const [availableSymbols, setAvailableSymbols] = useState<string[]>([])
@@ -233,6 +287,7 @@ export default function SimulationsPage() {
   const [endDate, setEndDate] = useState('2026-07-07')
   const [fastPeriods, setFastPeriods] = useState(['3', '5', '8'])
   const [slowPeriods, setSlowPeriods] = useState(['15', '20', '30'])
+  const [strategyParameters, setStrategyParameters] = useState<Record<string, string>>({ ...numericParameterDefaults['rsi-reversion'] })
   const [simulation, setSimulation] = useState<SimulationRun | null>(null)
   const [simulationHistory, setSimulationHistory] = useState<SimulationSummary[]>([])
   const [expandedResults, setExpandedResults] = useState<Set<string>>(new Set())
@@ -250,6 +305,7 @@ export default function SimulationsPage() {
   const [historyError, setHistoryError] = useState('')
   const dateRangeWarning = !startDate || !endDate || new Date(`${endDate}T00:00:00`).getTime() - new Date(`${startDate}T00:00:00`).getTime() > 30 * 24 * 60 * 60 * 1000
   const allowsMultipleSymbols = draftStrategy?.[0] === 'pairs-spread'
+  const strategyImplemented = draftStrategy?.[0] !== 'ml-extension'
 
   useEffect(() => {
     let active = true
@@ -314,8 +370,17 @@ export default function SimulationsPage() {
     setOpen(true)
   }
 
+  /** Select a strategy and reset its scalar parameter defaults.
+   *
+   * Args:
+   *   item: Strategy selected in the catalog.
+   *
+   * Returns:
+   *   Nothing; updates the configuration dialog state.
+   */
   function choose(item: Strategy) {
     setDraftStrategy(item)
+    setStrategyParameters({ ...(numericParameterDefaults[item[0]] ?? {}) })
     setStep(2)
   }
 
@@ -353,6 +418,11 @@ export default function SimulationsPage() {
     }
   }
 
+  /** Submit the current strategy configuration and add its pending history row.
+   *
+   * Returns:
+   *   Nothing; the request updates history and results asynchronously.
+   */
   function runSimulation() {
     if (!draftStrategy) return
     const pendingId = `pending-${Date.now()}`
@@ -362,13 +432,16 @@ export default function SimulationsPage() {
       .split(/[\s,]+/)
       .filter(Boolean)
       .slice(0, allowsMultipleSymbols ? 10 : 1)
+    const parameters = requestStrategy[0] === 'ema-trend' || requestStrategy[0] === 'sma-crossover'
+      ? { fast_periods: fastPeriods.map(Number), slow_periods: slowPeriods.map(Number) }
+      : Object.fromEntries(Object.entries(strategyParameters).map(([key, value]) => [key, Number(value)]))
     const pendingRun: SimulationSummary = {
       id: pendingId,
       name: requestName,
       strategy_id: requestStrategy[0],
       created_at: new Date().toISOString(),
       dataset_path: '',
-      configuration_count: fastPeriods.length * slowPeriods.length,
+      configuration_count: requestStrategy[0] === 'ema-trend' || requestStrategy[0] === 'sma-crossover' ? fastPeriods.length * slowPeriods.length : 1,
       start_date: startDate || null,
       end_date: endDate || null,
       status: 'running',
@@ -382,10 +455,10 @@ export default function SimulationsPage() {
     void api
       .runSimulation({
         strategy_id: requestStrategy[0],
+        timeframe,
         ...(simulationName.trim() ? { name: simulationName.trim() } : {}),
         symbols: requestSymbols,
-        fast_periods: fastPeriods.map(Number),
-        slow_periods: slowPeriods.map(Number),
+        parameters,
         ...(startDate ? { start_date: startDate } : {}),
         ...(endDate ? { end_date: endDate } : {}),
       })
@@ -810,10 +883,11 @@ export default function SimulationsPage() {
             {step === 1 ? (
               <div className='grid grid-cols-1 gap-2 sm:grid-cols-2'>
                 {strategies.map((item) => (
-                  <Button key={item[0]} variant='secondary' className='h-auto justify-between whitespace-normal p-4 text-left' onClick={() => choose(item)}>
+                  <Button key={item[0]} variant='secondary' disabled={item[0] === 'ml-extension'} className='h-auto justify-between whitespace-normal p-4 text-left' onClick={() => choose(item)}>
                     <span>
                       <strong className='block text-sm text-white'>{item[1]}</strong>
                       <small className='mt-1 block font-normal leading-5 text-[#b9d7d3]'>{item[2]}</small>
+                    {item[3] === false && <small className='mt-2 block font-semibold text-[#d7a84b]'>Not available yet</small>}
                     </span>
                     <ChevronRight className='shrink-0 text-[#38d6c7]' />
                   </Button>
@@ -841,6 +915,14 @@ export default function SimulationsPage() {
                   </div>
                 )}
                 <label className={fieldLabelClass}>
+                  Simulation type
+                  <select className='mt-2 flex h-10 w-full rounded-md border border-[#294052] bg-[#101c28] px-3 text-sm text-white' value={timeframe} onChange={(event) => setTimeframe(event.target.value as 'intraday' | 'daily')}>
+                    <option value='intraday'>Intraday Simulation</option>
+                    <option value='daily'>Day Simulation</option>
+                  </select>
+                  <span className='mt-1 block text-xs font-normal text-[#7f91a5]'>{timeframe === 'daily' ? 'Aggregates the source data into one OHLCV bar per trading day; periods count days.' : 'Uses the source bars as provided; periods count bars.'}</span>
+                </label>
+                <label className={fieldLabelClass}>
                   Simulation name
                   <Input
                     className='mt-2 mb-1'
@@ -863,19 +945,27 @@ export default function SimulationsPage() {
                     <Input type='date' className='mt-2' value={endDate} onChange={(event) => setEndDate(event.target.value)} />
                   </label>
                 </div>
-                <PeriodPairs
+                {strategyImplemented && draftStrategy && <StrategyParameters
+                  strategyId={draftStrategy[0]}
                   fastPeriods={fastPeriods}
                   slowPeriods={slowPeriods}
-                  onChange={(fast, slow) => {
+                  values={strategyParameters}
+                  onPeriodsChange={(fast, slow) => {
                     setFastPeriods(fast)
                     setSlowPeriods(slow)
                   }}
-                />
+                  onValueChange={(key, value) => setStrategyParameters((current) => ({ ...current, [key]: value }))}
+                />}
+                {!strategyImplemented && (
+                  <div className='rounded-md border border-[#d7a84b66] bg-[#2a2112] p-3 text-xs leading-5 text-[#f2d28c]'>
+                    This strategy is visible in the catalog, but its dedicated backtest implementation is not available yet. No simulation can be run for it.
+                  </div>
+                )}
                 <div className='flex justify-between gap-2 pt-2'>
                   <Button variant='ghost' onClick={() => setStep(1)}>
                     <ArrowLeft /> Back
                   </Button>
-                  <Button disabled={running} onClick={runSimulation}>
+                  <Button disabled={running || !strategyImplemented} onClick={runSimulation}>
                     <Play /> {running ? 'Running simulation…' : 'Run simulation'}
                   </Button>
                 </div>

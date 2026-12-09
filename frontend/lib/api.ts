@@ -57,6 +57,17 @@ export type DiscoverNewsRow = { symbol: string; article_count: number; reason: s
 export type DiscoverResults = { source: 'ALPACA'; as_of: string; rising_today: DiscoverPriceRow[]; upward_trend: DiscoverPriceRow[]; in_news: DiscoverNewsRow[]; errors: { rising_today?: string; upward_trend?: string; in_news?: string } };
 export type Bot = { id: string; name: string; strategy_id: string; bot_type: 'DAY_TRADING' | 'LONG_TERM'; symbol: string; parameters: { fast_period: number; slow_period: number; quantity: string; drop_percent?: string; investment_amount?: string; frequency_count?: number; frequency_unit?: 'hours' | 'days' | 'weeks' | 'months' }; environment: string; status: string; last_state: string | null; last_error: string | null; last_heartbeat_at: string | null; created_at: string; updated_at: string };
 export type SimulationSummary = { id: string; name: string; strategy_id: string; created_at: string; dataset_path: string; configuration_count: number; start_date?: string | null; end_date?: string | null };
+export type SimulationParameters = Record<string, unknown>;
+export type SimulationRequest = {
+  strategy_id: string;
+  timeframe: 'intraday' | 'daily';
+  name?: string;
+  symbols: string[];
+  parameters: SimulationParameters;
+  start_date?: string;
+  end_date?: string;
+  [key: string]: unknown;
+};
 export type ResearchProvider = 'openai' | 'ollama' | 'lm_studio';
 export type ResearchReport = { symbol: string; analysis_date: string; generated_at: string; rating: string; verdict: 'Buy' | 'Hold' | 'Sell' | "Don't Buy" | null; provider: ResearchProvider; data_source: string; model: string; sections: Record<string, string>; position_context?: { positions: Array<{ ticker: string; quantity: string; average_price: string }>; unrealized_pl: string; quote_source: string; captured_at: string } | null; disclaimer: string };
 export type ResearchJob = { id: string; symbol: string; analysis_date: string; provider: ResearchProvider; scope: 'markets' | 'portfolio'; status: 'QUEUED' | 'RUNNING' | 'SUCCEEDED' | 'FAILED'; error: string | null; created_at: string; updated_at: string; report?: ResearchReport };
@@ -175,7 +186,7 @@ export const api = {
   createBot: (payload: object) => request<Bot>("/bots", { method: "POST", body: JSON.stringify(payload) }),
   changeBot: (id: string, action: "start" | "stop") => request<Bot>(`/bots/${id}/${action}`, { method: "POST" }),
   simulations: (offset = 0, limit = 50) => request<SimulationSummary[]>(`/simulations?offset=${offset}&limit=${limit}`),
-  runSimulation: (payload: { strategy_id: string; name?: string; symbols: string[]; fast_periods: number[]; slow_periods: number[]; start_date?: string; end_date?: string }) => request<{ id: string; name: string; strategy_id: string; results: Array<{ fast_period: number; slow_period: number; metrics: Record<string, string>; trades: Array<{ side: string; quantity: string; price: string; timestamp: string; reason: string }> }> }>("/simulations/ema", {
+  runSimulation: (payload: SimulationRequest) => request<{ id: string; name: string; strategy_id: string; results: Array<{ fast_period: number; slow_period: number; metrics: Record<string, string>; trades: Array<{ side: string; quantity: string; price: string; timestamp: string; reason: string }> }>; [key: string]: unknown }>("/simulations/ema", {
     method: "POST", body: JSON.stringify(payload),
   }),
   simulation: (id: string) => request<object>(`/simulations/${id}`),

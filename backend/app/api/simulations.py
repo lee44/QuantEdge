@@ -8,7 +8,15 @@ from decimal import Decimal
 
 from app.api.auth import current_user
 from app.backtesting.engine import BacktestConfig
-from app.backtesting.sweep import ema_parameter_grid, load_parquet_series, run_ema_sweep
+from app.backtesting.sweep import (
+    EmaParameters,
+    RuleParameters,
+    ema_parameter_grid,
+    load_parquet_series,
+    rule_parameter_grid,
+    run_ema_sweep,
+    run_rule_based_sweep,
+)
 from app.models import SimulationExperimentRecord
 from app.services.auth import AuthenticatedUser
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -19,11 +27,20 @@ router = APIRouter(prefix="/simulations")
 
 
 class SimulationRequest(BaseModel):
+    """Canonical simulation request with strategy-specific parameters.
+
+    The ``parameters`` object is the stable contract for catalog strategies.
+    ``fast_periods`` and ``slow_periods`` remain accepted for the existing EMA
+    route and for the current client adapter.
+    """
+
+    timeframe: str = Field(default="intraday", pattern="^(intraday|daily)$")
     strategy_id: str = Field(min_length=1, max_length=40)
     name: str | None = Field(default=None, max_length=120)
     symbols: list[str] = Field(min_length=1, max_length=10)
-    fast_periods: list[int] = Field(min_length=1, max_length=20)
-    slow_periods: list[int] = Field(min_length=1, max_length=20)
+    parameters: dict[str, object] = Field(default_factory=dict)
+    fast_periods: list[int] = Field(default_factory=list, max_length=20)
+    slow_periods: list[int] = Field(default_factory=list, max_length=20)
     quantity: Decimal = Field(default=Decimal("1"), gt=0)
     initial_cash: Decimal = Field(default=Decimal("100000"), gt=0)
     test_fraction: Decimal = Field(default=Decimal("0.3"), gt=0, lt=1)
@@ -38,13 +55,22 @@ class SimulationRequest(BaseModel):
 
 
 def serialize(item: object, training_item: object | None = None) -> dict[str, object]:
+    """Serialize one sweep result without converting Decimal values to floats.
+
+    Args:
+        item: EMA or rule-strategy sweep result.
+        training_item: Optional matching training result for held-out output.
+
+    Returns:
+        JSON-compatible result fields, including strategy-specific parameters.
+    """
     result = item.backtest  # type: ignore[attr-defined]
     params = item.parameters  # type: ignore[attr-defined]
     metrics = result.metrics
+    parameter_values = _serialize_parameter_values(params)
     serialized = {
-        "fast_period": params.fast_period,
-        "slow_period": params.slow_period,
-        "quantity": str(params.quantity),
+        **parameter_values,
+        "parameters": parameter_values,
         "test": item.test,
         "metrics": {key: str(value) for key, value in asdict(metrics).items()},
         "equity_curve": [str(value) for value in result.equity_curve],
@@ -56,47 +82,156 @@ def serialize(item: object, training_item: object | None = None) -> dict[str, ob
     return serialized
 
 
-def serialize_parameters(parameters: object) -> dict[str, object]:
-    values = asdict(parameters)
-    values["quantity"] = str(values["quantity"])
+def serialize_parameters(parameters: EmaParameters | RuleParameters) -> dict[str, object]:
+    """Serialize a configuration for persistence in the experiment record.
+
+    Args:
+        parameters: EMA or catalog rule-strategy configuration.
+
+    Returns:
+        JSON-compatible configuration values with Decimal fields as strings.
+    """
+    return _serialize_parameter_values(parameters)
+
+
+def _serialize_parameter_values(parameters: EmaParameters | RuleParameters) -> dict[str, object]:
+    """Return flat, JSON-compatible fields for one configuration.
+
+    Args:
+        parameters: Configuration to serialize.
+
+    Returns:
+        Flat parameter fields, retaining legacy EMA keys.
+    """
+    values = parameters.as_dict() if isinstance(parameters, RuleParameters) else asdict(parameters)
+    return {key: str(value) if isinstance(value, Decimal) else value for key, value in values.items()}
+
+
+def _rule_request_values(payload: SimulationRequest) -> dict[str, object]:
+    """Normalize canonical rule parameters and compatibility aliases.
+
+    Args:
+        payload: Validated simulation request.
+
+    Returns:
+        Canonical parameter names consumed by the domain sweep dispatcher.
+
+    Raises:
+        ValueError: If a request uses conflicting canonical and alias values.
+    """
+    values = dict(payload.parameters)
+    aliases = {
+        "standard_deviations": "deviation",
+        "lookback_period": "lookback",
+        "atr_period": "period",
+        "risk_multiplier": "risk_budget",
+    }
+    for alias, canonical in aliases.items():
+        if alias in values:
+            if canonical in values and values[canonical] != values[alias]:
+                raise ValueError(f"parameters '{alias}' and '{canonical}' conflict")
+            values[canonical] = values.pop(alias)
+    if payload.strategy_id == "sma-crossover" and not values:
+        values.update(fast_period=payload.fast_periods, slow_period=payload.slow_periods)
+    if payload.strategy_id == "ema-trend" and not values:
+        values.update(fast_periods=payload.fast_periods, slow_periods=payload.slow_periods)
+    if payload.strategy_id != "ema-trend" and "quantity" not in values:
+        values["quantity"] = payload.quantity
     return values
+
+
+def _configuration_key(parameters: EmaParameters | RuleParameters) -> tuple[object, ...]:
+    """Return a stable key matching training and held-out configurations.
+
+    Args:
+        parameters: EMA or rule-strategy configuration.
+
+    Returns:
+        Hashable configuration identity.
+    """
+    if isinstance(parameters, RuleParameters):
+        return (parameters.strategy_id, *parameters.values)
+    return (parameters.fast_period, parameters.slow_period, parameters.quantity)
 
 
 @router.post("/ema")
 async def run_simulation(payload: SimulationRequest, request: Request, user: AuthenticatedUser = Depends(current_user)) -> dict[str, object]:
+    """Run and persist one deterministic historical simulation study.
+
+    Args:
+        payload: Strategy-specific simulation contract.
+        request: FastAPI request containing settings and database state.
+        user: Authenticated owner of the saved simulation.
+
+    Returns:
+        Persisted simulation metadata, request configuration, and held-out results.
+
+    Raises:
+        HTTPException: If the strategy is guarded, data is unavailable, or the
+            request cannot produce a valid deterministic simulation.
+    """
+    if payload.strategy_id == "ml-extension":
+        raise HTTPException(
+            status_code=422,
+            detail="The machine-learning extension is visible for planning but is not runnable until a validated out-of-sample model is configured.",
+        )
+    if payload.strategy_id != "ema-trend" and payload.strategy_id not in {
+        "sma-crossover",
+        "rsi-reversion",
+        "macd-trend",
+        "bollinger-reversion",
+        "momentum",
+        "breakout",
+        "volume-confirmed",
+        "atr-volatility",
+        "pairs-spread",
+    }:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Simulation strategy '{payload.strategy_id}' is not supported by the backtest engine.",
+        )
     settings = request.app.state.settings
     if not settings.huggingface_market_data_path:
         raise HTTPException(status_code=503, detail="Configure HUGGINGFACE_MARKET_DATA_PATH first")
     try:
         start, end = payload.date_range
-        series = load_parquet_series(settings.huggingface_market_data_path, payload.symbols, start=start, end=end)
-        parameters = ema_parameter_grid(payload.fast_periods, payload.slow_periods, payload.quantity)
+        series = load_parquet_series(settings.huggingface_market_data_path, payload.symbols, start=start, end=end, timeframe=payload.timeframe)
+        request_values = _rule_request_values(payload)
+        if payload.strategy_id == "ema-trend":
+            fast_periods = request_values.get("fast_periods", payload.fast_periods)
+            slow_periods = request_values.get("slow_periods", payload.slow_periods)
+            if not isinstance(fast_periods, list) or not isinstance(slow_periods, list) or not fast_periods or not slow_periods:
+                raise ValueError("EMA requests require non-empty fast_periods and slow_periods")
+            parameters: tuple[EmaParameters, ...] | tuple[RuleParameters, ...] = ema_parameter_grid(fast_periods, slow_periods, payload.quantity)
+            results = run_ema_sweep(series, parameters, BacktestConfig(initial_cash=payload.initial_cash), payload.test_fraction)
+        else:
+            parameters = rule_parameter_grid(payload.strategy_id, request_values)
+            if payload.strategy_id == "pairs-spread" and len(series) != 2:
+                raise ValueError("pairs-spread requires exactly two symbols")
+            results = run_rule_based_sweep(series, parameters, BacktestConfig(initial_cash=payload.initial_cash), payload.test_fraction)
         if len(parameters) > 100:
             raise ValueError("parameter grid may contain at most 100 combinations")
-        results = run_ema_sweep(series, parameters, BacktestConfig(initial_cash=payload.initial_cash), payload.test_fraction)
     except (RuntimeError, ValueError, FileNotFoundError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     training_by_parameters = {
-        (item.parameters.fast_period, item.parameters.slow_period, item.parameters.quantity): item
+        _configuration_key(item.parameters): item
         for item in results
         if not item.test
     }
     held_out = sorted(
         (item for item in results if item.test),
-        key=lambda item: training_by_parameters[
-            (item.parameters.fast_period, item.parameters.slow_period, item.parameters.quantity)
-        ].backtest.metrics.sharpe_ratio,
+        key=lambda item: training_by_parameters[_configuration_key(item.parameters)].backtest.metrics.sharpe_ratio,
         reverse=True,
     )
     payload_json = {"symbols": sorted(series), "bar_counts": {symbol: len(bars) for symbol, bars in series.items()}, "request": payload.model_dump(mode="json")}
     result_json = [
         serialize(
             item,
-            training_by_parameters[(item.parameters.fast_period, item.parameters.slow_period, item.parameters.quantity)],
+            training_by_parameters[_configuration_key(item.parameters)],
         )
         for item in held_out
     ]
-    simulation_name = payload.name.strip() if payload.name and payload.name.strip() else f"EMA study {secrets.token_hex(3).upper()}"
+    simulation_name = payload.name.strip() if payload.name and payload.name.strip() else f"{payload.strategy_id} study {secrets.token_hex(3).upper()}"
     with request.app.state.session_factory.begin() as session:
         record = SimulationExperimentRecord(
             user_id=user.id,
