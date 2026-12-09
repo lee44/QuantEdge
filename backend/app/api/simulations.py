@@ -55,6 +55,10 @@ class SimulationRequest(BaseModel):
     validation: dict[str, object] = Field(default_factory=dict)
     start_date: date | None = None
     end_date: date | None = None
+    optimize: bool = False
+    optimization_objective: str = Field(default="sharpe_ratio", pattern="^(sharpe_ratio|total_return|profit_factor)$")
+    optimization_min_trades: int = Field(default=1, ge=0, le=100000)
+    optimization_max_drawdown: Decimal | None = Field(default=None, le=0)
 
     @property
     def date_range(self) -> tuple[datetime | None, datetime | None]:
@@ -184,6 +188,39 @@ def _validate_strategy(payload: SimulationRequest) -> None:
         raise HTTPException(status_code=422, detail=f"Simulation strategy '{payload.strategy_id}' is not supported by the backtest engine.")
 
 
+def _optimization_values(payload: SimulationRequest) -> dict[str, object]:
+    """Build a bounded, strategy-specific search space for optimization.
+
+    Args:
+        payload: Validated simulation request.
+
+    Returns:
+        Candidate parameter values suitable for the existing sweep functions.
+
+    Raises:
+        ValueError: If the requested search would exceed the safe configuration cap.
+    """
+    if payload.strategy_id == "ema-trend":
+        return {"fast_periods": [3, 5, 8, 10, 15, 20], "slow_periods": [20, 30, 50, 75, 100]}
+    if payload.strategy_id == "sma-crossover":
+        return {"fast_period": [3, 5, 8, 10, 15, 20], "slow_period": [20, 30, 50, 75, 100], "quantity": payload.quantity}
+    defaults = {
+        "rsi-reversion": {"period": [7, 14, 21], "oversold": [25, 30, 35], "overbought": [65, 70, 75]},
+        "macd-trend": {"fast_period": [8, 12, 16], "slow_period": [20, 26, 32], "signal_period": [5, 9, 13]},
+        "bollinger-reversion": {"period": [10, 20, 30], "deviation": [1, 2, 3]},
+        "momentum": {"lookback": [10, 20, 40], "threshold": ["0.005", "0.01", "0.02"]},
+        "breakout": {"lookback": [10, 20, 40]},
+        "volume-confirmed": {"lookback": [10, 20, 40], "volume_multiplier": ["1.2", "1.5", "2"]},
+        "atr-volatility": {"period": [7, 14, 21], "risk_budget": ["0.5", "1", "2"]},
+        "pairs-spread": {"lookback": [10, 20, 40], "entry_zscore": ["1.5", "2", "2.5"], "exit_zscore": ["0.25", "0.5", "0.75"]},
+    }
+    values = dict(defaults.get(payload.strategy_id, {}))
+    if not values:
+        raise ValueError("no optimization search space is defined for this strategy")
+    values["quantity"] = payload.quantity
+    return values
+
+
 def _execute_simulation(
     payload: SimulationRequest,
     dataset_path: str,
@@ -209,7 +246,7 @@ def _execute_simulation(
     validation_method = str(validation_values.get("method", payload.validation_mode))
     benchmark_series = load_parquet_series(dataset_path, [payload.benchmark_symbol], start=start, end=end, timeframe=payload.timeframe) if payload.benchmark_symbol else {}
     series = load_parquet_series(dataset_path, payload.symbols, start=start, end=end, timeframe=payload.timeframe)
-    request_values = _rule_request_values(payload)
+    request_values = _optimization_values(payload) if payload.optimize else _rule_request_values(payload)
     if payload.strategy_id == "ema-trend":
         fast_periods = request_values.get("fast_periods", payload.fast_periods)
         slow_periods = request_values.get("slow_periods", payload.slow_periods)
@@ -237,7 +274,7 @@ def _execute_simulation(
     }
     held_out = sorted(
         (item for item in results if item.test),
-        key=lambda item: training_by_parameters.get(_configuration_key(item.parameters), item).backtest.metrics.sharpe_ratio,
+        key=lambda item: _ranking_score(item.backtest.metrics, payload),
         reverse=True,
     )
     payload_json = {"symbols": sorted(series), "bar_counts": {symbol: len(bars) for symbol, bars in series.items()}, "request": payload.model_dump(mode="json")}
@@ -260,6 +297,23 @@ def _execute_simulation(
         for item in held_out
     ]
     return payload_json, result_json, parameters
+
+
+def _ranking_score(metrics: object, payload: SimulationRequest) -> Decimal:
+    """Return a validated objective score for one candidate result.
+
+    Args:
+        metrics: Performance metrics returned by the backtest engine.
+        payload: Request containing optimization constraints and objective.
+
+    Returns:
+        Objective score, or a very low score when constraints are violated.
+    """
+    trade_count = int(getattr(metrics, "trade_count"))
+    max_drawdown = Decimal(str(getattr(metrics, "max_drawdown")))
+    if trade_count < payload.optimization_min_trades or (payload.optimization_max_drawdown is not None and max_drawdown < payload.optimization_max_drawdown):
+        return Decimal("-1E100")
+    return Decimal(str(getattr(metrics, payload.optimization_objective)))
 
 
 def _run_simulation_job(session_factory: object, record_id: str, payload_json: dict[str, object], dataset_path: str) -> None:

@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 import pytest
 
-from app.api.simulations import SimulationRequest, _execute_simulation
+from app.api.simulations import SimulationRequest, _execute_simulation, _optimization_values
 from app.backtesting.engine import BacktestConfig, BacktestEngine
 from app.backtesting.metrics import calculate_metrics
 from app.backtesting.sweep import ema_parameter_grid, run_ema_sweep
@@ -177,3 +177,20 @@ def test_simulation_rejects_oversized_parameter_grid_before_running_sweep() -> N
         pytest.raises(ValueError, match="at most 100"),
     ):
         _execute_simulation(payload, "simulated.parquet")
+
+
+def test_optimizer_generates_bounded_strategy_specific_candidates() -> None:
+    """Optimization mode supplies candidates without requiring manual values."""
+    ema = _optimization_values(SimulationRequest(strategy_id="ema-trend", symbols=["AAA"], optimize=True))
+    rsi = _optimization_values(SimulationRequest(strategy_id="rsi-reversion", symbols=["AAA"], optimize=True))
+
+    assert ema["fast_periods"]
+    assert ema["slow_periods"]
+    assert rsi["period"] == [7, 14, 21]
+
+
+def test_optimizer_serializes_drawdown_constraint_as_decimal() -> None:
+    """Optimization requests accept a negative decimal drawdown threshold."""
+    payload = SimulationRequest(strategy_id="ema-trend", symbols=["AAA"], optimize=True, optimization_max_drawdown="-0.2")
+
+    assert payload.optimization_max_drawdown == Decimal("-0.2")

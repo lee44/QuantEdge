@@ -85,6 +85,10 @@ export type SimulationRequest = {
   validation?: SimulationValidation;
   start_date?: string;
   end_date?: string;
+  optimize?: boolean;
+  optimization_objective?: 'sharpe_ratio' | 'total_return' | 'profit_factor';
+  optimization_min_trades?: number;
+  optimization_max_drawdown?: string | null;
   [key: string]: unknown;
 };
 export type SimulationJob = {

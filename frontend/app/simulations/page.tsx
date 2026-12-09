@@ -320,6 +320,10 @@ export default function SimulationsPage() {
   const [walkForwardTrainFraction, setWalkForwardTrainFraction] = useState('0.5')
   const [walkForwardTestWindow, setWalkForwardTestWindow] = useState('20')
   const [walkForwardStepSize, setWalkForwardStepSize] = useState('20')
+  const [optimize, setOptimize] = useState(false)
+  const [optimizationObjective, setOptimizationObjective] = useState<'sharpe_ratio' | 'total_return' | 'profit_factor'>('sharpe_ratio')
+  const [optimizationMinTrades, setOptimizationMinTrades] = useState('1')
+  const [optimizationMaxDrawdown, setOptimizationMaxDrawdown] = useState('')
   const [fastPeriods, setFastPeriods] = useState(['3', '5', '8', '10', '20'])
   const [slowPeriods, setSlowPeriods] = useState(['15', '20', '30', '50', '100'])
   const [strategyParameters, setStrategyParameters] = useState<Record<string, string>>({ ...numericParameterDefaults['rsi-reversion'] })
@@ -460,6 +464,7 @@ export default function SimulationsPage() {
   function choose(item: Strategy) {
     setDraftStrategy(item)
     setStrategyParameters({ ...(numericParameterDefaults[item[0]] ?? {}) })
+    setOptimize(false)
     setStep(2)
   }
 
@@ -550,6 +555,10 @@ export default function SimulationsPage() {
         validation: validationMethod === 'walk_forward'
           ? { method: validationMethod, test_fraction: Number(testFraction), train_fraction: Number(walkForwardTrainFraction), test_window: Number(walkForwardTestWindow), step_size: Number(walkForwardStepSize) }
           : { method: validationMethod, test_fraction: Number(testFraction) },
+        optimize,
+        optimization_objective: optimizationObjective,
+        optimization_min_trades: Number(optimizationMinTrades),
+        optimization_max_drawdown: optimizationMaxDrawdown ? `-${Number(optimizationMaxDrawdown.replace('-', '')) / 100}` : null,
         ...(startDate ? { start_date: startDate } : {}),
         ...(endDate ? { end_date: endDate } : {}),
       })
@@ -1072,6 +1081,17 @@ export default function SimulationsPage() {
                     <label className={fieldLabelClass}><InputLabel label='Validation method' description='Choose a single train and held-out test split, or repeated walk-forward evaluation.' /><select className='mt-2 flex h-10 w-full rounded-md border border-[#294052] bg-[#101c28] px-3 text-sm text-white' value={validationMethod} onChange={(event) => setValidationMethod(event.target.value as 'holdout' | 'walk_forward')}><option value='holdout'>Train / held-out test</option><option value='walk_forward'>Walk-forward validation</option></select></label>
                   </div>
                   <p className='mt-3 text-xs leading-5 text-[#7f91a5]'>Results include costs, benchmark comparison, drawdown and risk metrics when the server can calculate them. A strong training result is not evidence of out-of-sample performance.</p>
+                  <div className='mt-4 rounded-md border border-[#38d6c766] bg-[#10252a] p-3'>
+                    <label className='flex items-start gap-2 text-sm text-[#dbe7ef]'>
+                      <input type='checkbox' checked={optimize} onChange={(event) => setOptimize(event.target.checked)} className='mt-1 accent-[#38d6c7]' />
+                      <span><strong>Automatically optimize parameters</strong><span className='mt-1 block text-xs leading-5 text-[#9bb2c1]'>The server tests a bounded strategy-specific search space and ranks candidates on held-out or walk-forward results. It does not submit orders.</span></span>
+                    </label>
+                    {optimize && <div className='mt-3 grid gap-3 sm:grid-cols-3'>
+                      <label className={fieldLabelClass}><InputLabel label='Objective' description='Metric used to rank validated candidate configurations.' /><select className='mt-2 flex h-10 w-full rounded-md border border-[#294052] bg-[#101c28] px-3 text-sm text-white' value={optimizationObjective} onChange={(event) => setOptimizationObjective(event.target.value as typeof optimizationObjective)}><option value='sharpe_ratio'>Sharpe ratio</option><option value='total_return'>Total return</option><option value='profit_factor'>Profit factor</option></select></label>
+                      <label className={fieldLabelClass}><InputLabel label='Minimum trades' description='Reject candidates with fewer completed trades than this threshold.' /><Input type='number' min='0' step='1' className='mt-2' value={optimizationMinTrades} onChange={(event) => setOptimizationMinTrades(event.target.value)} /></label>
+                      <label className={fieldLabelClass}><InputLabel label='Max drawdown %' description='Optional maximum loss from peak equity. Leave blank for no additional drawdown filter.' /><Input type='number' min='0' max='100' step='0.1' className='mt-2' placeholder='No limit' value={optimizationMaxDrawdown} onChange={(event) => setOptimizationMaxDrawdown(event.target.value)} /></label>
+                    </div>}
+                  </div>
                   <div className='mt-3 grid gap-3 sm:grid-cols-3'>
                     <label className={fieldLabelClass}><InputLabel label='Held-out fraction' description='Fraction of the historical bars reserved for evaluating the selected strategy configuration.' /><Input type='number' min='0.05' max='0.9' step='0.05' className='mt-2' value={testFraction} onChange={(event) => setTestFraction(event.target.value)} /></label>
                     {validationMethod === 'walk_forward' && <>
