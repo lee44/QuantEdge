@@ -88,6 +88,22 @@ def test_credentials_are_isolated_by_user_and_removable(credential_client) -> No
     assert fastapi_app.state.credentials.get(owner_id, "openai_api_key") == "owner-key"
 
 
+def test_research_provider_setting_round_trips_and_rejects_unknown_choice(credential_client) -> None:  # type: ignore[no-untyped-def]
+    """Persist the selected research provider for authenticated requests.
+
+    Args:
+        credential_client: Isolated authenticated API fixture.
+    """
+    client, _database = credential_client
+    assert client.put("/api/v1/credentials/research_provider", json={"value": "lm_studio"}).status_code == 200
+    status = client.get("/api/v1/credentials").json()
+    assert status["research_provider"] is True
+    assert status["research_provider_value"] == "lm_studio"
+    rejected = client.put("/api/v1/credentials/research_provider", json={"value": "tauric"})
+    assert rejected.status_code == 422
+    assert client.get("/api/v1/credentials").json()["research_provider_value"] == "lm_studio"
+
+
 def test_missing_encryption_key_fails_closed(credential_client) -> None:  # type: ignore[no-untyped-def]
     """Unavailable encryption leaves saved values untouched and unreadable.
 

@@ -42,8 +42,9 @@ class RiskProfileUpdate(BaseModel):
 
 class TradingAgentsRequest(BaseModel):
     symbol: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9.\-]{0,19}$")
-    analysis_date: date = Field(default_factory=lambda: datetime.now(UTC).date())
-    provider: Literal["openai", "tauric", "ollama", "lm_studio"]
+    # TradingAgents validates against the backend host's local date.
+    analysis_date: date = Field(default_factory=date.today)
+    provider: Literal["openai", "tauric", "ollama", "lm_studio"] | None = None
     include_position: bool = False
 
 
@@ -505,11 +506,18 @@ async def tradingagents_report(payload: TradingAgentsRequest, request: Request, 
         Persisted job metadata for polling and later retrieval.
     """
     research_settings = request.app.state.settings
+    if payload.analysis_date > date.today():
+        raise HTTPException(status_code=422, detail="Research analysis date cannot be in the future")
     try:
-        openai_key = request.app.state.credentials.get(_user.id, "openai_api_key") if payload.provider == "openai" else None
-        tauric_key = request.app.state.credentials.get(_user.id, "tauric_api_key") if payload.provider == "tauric" else None
+        provider = request.app.state.credentials.get(_user.id, "research_provider") or payload.provider or "openai"
+        if provider not in {"openai", "ollama", "lm_studio"}:
+            raise HTTPException(status_code=422, detail="Select a supported research provider in Settings")
+        openai_key = request.app.state.credentials.get(_user.id, "openai_api_key") if provider == "openai" else None
+        tauric_key = None
         local_llm_host = request.app.state.credentials.get(_user.id, "local_llm_host")
         local_llm_model = request.app.state.credentials.get(_user.id, "local_llm_model")
+        ollama_model = request.app.state.credentials.get(_user.id, "ollama_model")
+        lm_studio_model = request.app.state.credentials.get(_user.id, "lm_studio_model")
     except CredentialUnavailable as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     symbol = payload.symbol.upper()
@@ -534,19 +542,19 @@ async def tradingagents_report(payload: TradingAgentsRequest, request: Request, 
             "quote_source": quote.source, "captured_at": datetime.now(UTC).isoformat(),
         }
     record, created = create_job(request.app.state.session_factory, _user.id, symbol,
-                                 payload.analysis_date, payload.provider,
+                                 payload.analysis_date, provider,
                                  PortfolioResearchJobRecord if payload.include_position else ResearchJobRecord)
     if payload.include_position and not created:
         raise HTTPException(status_code=409, detail="Research is already in progress for this symbol and provider")
     if created:
         arguments = (
-            symbol, payload.analysis_date, payload.provider, _user.id,
+            symbol, payload.analysis_date, provider, _user.id,
             openai_key,
             tauric_key,
             research_settings.tradingagents_openai_model,
-                                 local_llm_model or research_settings.tradingagents_ollama_model,
+                                 ollama_model or local_llm_model or research_settings.tradingagents_ollama_model,
                                  local_llm_host or research_settings.tradingagents_ollama_base_url,
-            research_settings.tradingagents_lm_studio_model,
+            lm_studio_model or local_llm_model or research_settings.tradingagents_lm_studio_model,
             research_settings.tradingagents_lm_studio_base_url,
             position_context,
         )

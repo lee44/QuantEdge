@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type FormEvent } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { api, type CredentialName } from '@/lib/api'
+import { api, type CredentialName, type ResearchProvider } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -127,17 +127,27 @@ export function CredentialsSettings({ userId }: { userId: string }) {
     if (typeof window === 'undefined') return 'paper'
     return window.localStorage.getItem('quantedge-market-data-source') === 'live' ? 'live' : 'paper'
   })
-  const [researchProvider, setResearchProvider] = useState<'openai' | 'local'>(() => {
+  const [researchProvider, setResearchProvider] = useState<ResearchProvider>(() => {
     if (typeof window === 'undefined') return 'openai'
-    return window.localStorage.getItem(`quantedge-research-provider-${userId}`) === 'local' ? 'local' : 'openai'
+    const saved = window.localStorage.getItem(`quantedge-research-provider-${userId}`)
+    return saved === 'ollama' || saved === 'lm_studio' ? saved : 'openai'
   })
+  const [providerError, setProviderError] = useState('')
+  const [providerBusy, setProviderBusy] = useState(false)
 
   useEffect(() => {
     if (!status.data || typeof window === 'undefined') return
-    const key = `quantedge-research-provider-${userId}`
-    const saved = window.localStorage.getItem(key)
-    if (!saved && status.data.local_llm_model) setResearchProvider('local')
-  }, [status.data, userId])
+    if (status.data.research_provider_value) {
+      setResearchProvider(status.data.research_provider_value)
+      return
+    }
+    const saved = window.localStorage.getItem(`quantedge-research-provider-${userId}`)
+    const initialProvider = saved === 'lm_studio' ? 'lm_studio' : saved === 'ollama' || saved === 'local' ? 'ollama' : 'openai'
+    setResearchProvider(initialProvider)
+    void api.saveCredential('research_provider', initialProvider).then(() =>
+      client.invalidateQueries({ queryKey: ['credentials', userId] })).catch(() =>
+      setProviderError('Could not save the research provider. Select it again.'))
+  }, [status.data, userId, client])
 
   /** Persist the research provider choice for the signed-in user.
    *
@@ -145,11 +155,21 @@ export function CredentialsSettings({ userId }: { userId: string }) {
    *   value: Research provider family selected in Settings.
    *
    * Returns:
-   *   A promise resolved after the selection is stored locally.
+   *   A promise resolved after the selection is saved for the user.
    */
-  async function changeResearchProvider(value: 'openai' | 'local'): Promise<void> {
-    setResearchProvider(value)
-    window.localStorage.setItem(`quantedge-research-provider-${userId}`, value)
+  async function changeResearchProvider(value: ResearchProvider): Promise<void> {
+    setProviderBusy(true)
+    setProviderError('')
+    try {
+      await api.saveCredential('research_provider', value)
+      setResearchProvider(value)
+      window.localStorage.setItem(`quantedge-research-provider-${userId}`, value)
+      await client.invalidateQueries({ queryKey: ['credentials', userId] })
+    } catch (error) {
+      setProviderError(error instanceof Error ? error.message : 'Unable to save research provider.')
+    } finally {
+      setProviderBusy(false)
+    }
   }
 
   async function changeMarketDataSource(value: 'paper' | 'live'): Promise<void> {
@@ -190,13 +210,15 @@ export function CredentialsSettings({ userId }: { userId: string }) {
           />
           <div className='max-w-xs mb-3'>
             <label className='mb-2 block text-sm font-medium' htmlFor='research-provider'>Research model</label>
-            <Select value={researchProvider} onValueChange={(value: 'openai' | 'local') => void changeResearchProvider(value)}>
+            <Select value={researchProvider} disabled={providerBusy} onValueChange={(value: ResearchProvider) => void changeResearchProvider(value)}>
               <SelectTrigger id='research-provider'><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectItem value='openai'>OpenAI API</SelectItem>
-                <SelectItem value='local'>Local LLM</SelectItem>
+                <SelectItem value='ollama'>Ollama (local)</SelectItem>
+                <SelectItem value='lm_studio'>LM Studio (local)</SelectItem>
               </SelectContent>
             </Select>
+            {providerError && <p role='alert' className='mt-2 text-xs text-[#fecdd3]'>{providerError}</p>}
           </div>
           <div className='mt-1'>
             {researchProvider === 'openai' && <CredentialField
@@ -206,17 +228,20 @@ export function CredentialsSettings({ userId }: { userId: string }) {
               configured={status.data.openai_api_key}
               userId={userId}
             />}
-            <p className='mb-3 text-xs text-[#7f91a5]'>The local LLM host is configured by the backend for safety and is not entered as a credential here.</p>
-            <CredentialField
-              name='local_llm_model'
-              label='Local LLM model'
-              help='The model identifier installed in Ollama or loaded in LM Studio.'
-              configured={status.data.local_llm_model}
-              userId={userId}
-              inputType='text'
-              placeholder='e.g. llama3.2'
-              initialValue={status.data.local_llm_model_value ?? ''}
-            />
+            {researchProvider !== 'openai' && <>
+              <p className='mb-3 text-xs text-[#7f91a5]'>The local server address is configured on the backend.</p>
+              <CredentialField
+                key={researchProvider}
+                name={researchProvider === 'ollama' ? 'ollama_model' : 'lm_studio_model'}
+                label={researchProvider === 'ollama' ? 'Ollama model ID' : 'LM Studio model ID'}
+                help='Enter the exact model ID served by the selected local server.'
+                configured={status.data[researchProvider === 'ollama' ? 'ollama_model' : 'lm_studio_model']}
+                userId={userId}
+                inputType='text'
+                placeholder={researchProvider === 'ollama' ? 'e.g. qwen3:8b' : 'e.g. google/gemma-4-e4b'}
+                initialValue={researchProvider === 'ollama' ? status.data.ollama_model_value ?? status.data.local_llm_model_value ?? '' : status.data.lm_studio_model_value ?? status.data.local_llm_model_value ?? ''}
+              />
+            </>}
           </div>
         </div>}
         {group.fields.map((field) => {

@@ -10,6 +10,18 @@ from app.services import tradingagents_research as research
 from app.services import tradingagents_worker as worker
 
 
+def test_research_uses_project_venv_when_server_python_lacks_package(monkeypatch):
+    """Keep VS Code global-Python startup compatible with the research venv.
+
+    Args:
+        monkeypatch: Pytest patch fixture.
+    """
+    monkeypatch.setattr(research.importlib.util, "find_spec", lambda _name: None)
+    selected = Path(research._research_python())
+    assert selected.is_file()
+    assert selected.parent.parent.name == ".venv"
+
+
 def test_openai_graph_process_and_user_isolation(monkeypatch, tmp_path):
     """Keep provider secrets out of arguments and isolate user state.
 
@@ -192,8 +204,17 @@ def test_worker_uses_local_graph_provider(monkeypatch, tmp_path, provider, graph
     worker.generate_report("AAPL", "2026-12-04", provider, model, output)
     assert seen[0]["llm_provider"] == graph_provider
     assert seen[0]["backend_url"] == endpoint
+    assert seen[0]["quick_think_backend_url"] == endpoint
+    assert seen[0]["deep_think_backend_url"] == endpoint
     assert seen[0]["quick_think_llm"] == model
     assert seen[0]["deep_think_llm"] == model
+    from tradingagents.llm_clients import create_tier_client  # type: ignore[import-untyped]
+
+    for tier in ("quick", "deep"):
+        llm = create_tier_client(seen[0], tier).get_llm()
+        assert str(llm.openai_api_base).rstrip("/") == endpoint
+        assert llm.model_name == model
+        assert llm.openai_api_key.get_secret_value()
     assert json.loads(output.read_text()) == {"sections": {"Market": "Local market report"}, "signal": "Hold"}
 
 
@@ -255,9 +276,9 @@ def test_position_report_preserves_graph_context_and_decision_sections(monkeypat
 
 @pytest.mark.parametrize(("signal", "verdict"),
                          [("Buy", "Buy"), ("Overweight", "Buy"), ("Hold", "Hold"),
-                          ("Underweight", "Sell"), ("Sell", "Sell"), ("REVIEW", None)])
+                          ("Underweight", "Don't Buy"), ("Sell", "Don't Buy"), ("REVIEW", None)])
 def test_final_verdict_preserves_tradingagents_rating(monkeypatch, tmp_path, signal, verdict):
-    """Summarize the five-tier signal without turning REVIEW into Hold.
+    """Summarize Markets signals without suggesting a sale of unowned shares.
 
     Args:
         monkeypatch: Pytest patch fixture.
@@ -283,3 +304,34 @@ def test_final_verdict_preserves_tradingagents_rating(monkeypatch, tmp_path, sig
     report = research.run_research("AAPL", date(2026, 12, 4), "openai", "user", "test-key", None, "openai/gpt-4.1")
     assert report["rating"] == signal
     assert report["verdict"] == verdict
+
+
+@pytest.mark.parametrize("signal", ["Underweight", "Sell"])
+def test_portfolio_final_verdict_can_recommend_sell(monkeypatch, tmp_path, signal):
+    """Preserve Sell when the analysis includes an owned position.
+
+    Args:
+        monkeypatch: Pytest patch fixture.
+        tmp_path: Pytest temporary directory fixture.
+        signal: TradingAgents bearish rating.
+    """
+    def fake_run(command, **_kwargs):
+        """Write a bearish worker result.
+
+        Args:
+            command: Worker argument list.
+            **_kwargs: Unused process options.
+
+        Returns:
+            Successful fake process result.
+        """
+        Path(command[-2]).write_text(json.dumps({"sections": {"Decision": "Final report"}, "signal": signal}))
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(research.Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(research.subprocess, "run", fake_run)
+    position_context = {"positions": [{"ticker": "AAPL", "quantity": "2", "average_price": "100"}]}
+    report = research.run_research("AAPL", date(2026, 12, 4), "openai", "user", "test-key", None,
+                                   "openai/gpt-4.1", position_context=position_context)
+    assert report["rating"] == signal
+    assert report["verdict"] == "Sell"

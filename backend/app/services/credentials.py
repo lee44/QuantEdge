@@ -14,6 +14,8 @@ CREDENTIAL_NAMES = frozenset({
     "alpaca_paper_api_key", "alpaca_paper_secret_key",
     "alpaca_live_api_key", "alpaca_live_secret_key",
     "alpaca_market_data_source", "local_llm_host", "local_llm_model",
+    "ollama_model", "lm_studio_model",
+    "research_provider",
 })
 
 
@@ -102,6 +104,8 @@ class CredentialService:
             raise ValueError("Credential value cannot be empty")
         if len(value) > 4096:
             raise ValueError("Credential value must be 4096 characters or fewer")
+        if name == "research_provider" and value not in {"openai", "ollama", "lm_studio"}:
+            raise ValueError("Unsupported research provider")
         ciphertext = self._cipher().encrypt(value.encode()).decode()
         with session_scope(self.factory) as session:
             record = session.scalar(select(UserCredentialRecord).where(UserCredentialRecord.user_id == user_id, UserCredentialRecord.name == name))

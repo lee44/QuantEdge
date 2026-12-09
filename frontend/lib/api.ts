@@ -47,8 +47,8 @@ export type Order = {
 };
 export type ConnectedOrder = { id: string; client_order_id: string; symbol: string; side: string; quantity: string; order_type: string; status: string; filled_quantity: string; filled_average_price: string | null; submitted_at: string | null };
 export type User = { id: string; email: string; role: "ADMIN" | "TRADER" | "ANALYST" | "VIEWER"; is_active: boolean };
-export type CredentialName = 'alpaca_api_key' | 'alpaca_secret_key' | 'alpaca_paper_api_key' | 'alpaca_paper_secret_key' | 'alpaca_live_api_key' | 'alpaca_live_secret_key' | 'alpaca_market_data_source' | 'openai_api_key' | 'tauric_api_key' | 'local_llm_host' | 'local_llm_model';
-export type CredentialStatus = Record<CredentialName, boolean> & { local_llm_model_value: string | null };
+export type CredentialName = 'alpaca_api_key' | 'alpaca_secret_key' | 'alpaca_paper_api_key' | 'alpaca_paper_secret_key' | 'alpaca_live_api_key' | 'alpaca_live_secret_key' | 'alpaca_market_data_source' | 'openai_api_key' | 'tauric_api_key' | 'local_llm_host' | 'local_llm_model' | 'ollama_model' | 'lm_studio_model' | 'research_provider';
+export type CredentialStatus = Record<CredentialName, boolean> & { local_llm_model_value: string | null; ollama_model_value: string | null; lm_studio_model_value: string | null; research_provider_value: ResearchProvider | null };
 export type TradingEnvironment = 'SIMULATION' | 'PAPER' | 'LIVE';
 export type TradingEnvironmentStatus = { selected: TradingEnvironment; active: boolean; paper_configured: boolean; live_configured: boolean; live_enabled: boolean; paper_available: boolean; live_available: boolean; reason?: string | null };
 export type ScreenerRow = { symbol: string; last: string; change_percent: string; short_average: string; long_average: string; trend: string; volume: number };
@@ -58,7 +58,7 @@ export type DiscoverResults = { source: 'ALPACA'; as_of: string; rising_today: D
 export type Bot = { id: string; name: string; strategy_id: string; bot_type: 'DAY_TRADING' | 'LONG_TERM'; symbol: string; parameters: { fast_period: number; slow_period: number; quantity: string; drop_percent?: string; investment_amount?: string; frequency_count?: number; frequency_unit?: 'hours' | 'days' | 'weeks' | 'months' }; environment: string; status: string; last_state: string | null; last_error: string | null; last_heartbeat_at: string | null; created_at: string; updated_at: string };
 export type SimulationSummary = { id: string; name: string; strategy_id: string; created_at: string; dataset_path: string; configuration_count: number; start_date?: string | null; end_date?: string | null };
 export type ResearchProvider = 'openai' | 'ollama' | 'lm_studio';
-export type ResearchReport = { symbol: string; analysis_date: string; generated_at: string; rating: string; verdict: 'Buy' | 'Hold' | 'Sell' | null; provider: ResearchProvider; data_source: string; model: string; sections: Record<string, string>; position_context?: { positions: Array<{ ticker: string; quantity: string; average_price: string }>; unrealized_pl: string; quote_source: string; captured_at: string } | null; disclaimer: string };
+export type ResearchReport = { symbol: string; analysis_date: string; generated_at: string; rating: string; verdict: 'Buy' | 'Hold' | 'Sell' | "Don't Buy" | null; provider: ResearchProvider; data_source: string; model: string; sections: Record<string, string>; position_context?: { positions: Array<{ ticker: string; quantity: string; average_price: string }>; unrealized_pl: string; quote_source: string; captured_at: string } | null; disclaimer: string };
 export type ResearchJob = { id: string; symbol: string; analysis_date: string; provider: ResearchProvider; scope: 'markets' | 'portfolio'; status: 'QUEUED' | 'RUNNING' | 'SUCCEEDED' | 'FAILED'; error: string | null; created_at: string; updated_at: string; report?: ResearchReport };
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -165,7 +165,7 @@ export const api = {
   screener: () => request<ScreenerRow[]>("/screener"),
   discover: () => request<DiscoverResults>("/discover"),
   advisory: (symbol: string) => request<{ analysis: { action: string; reason: string; disclaimer: string } }>(`/advisory/${symbol}`),
-  startTradingAgentsResearch: (symbol: string, provider: ResearchProvider, includePosition = false) => request<ResearchJob>("/research/tradingagents", { method: "POST", body: JSON.stringify({ symbol, provider, include_position: includePosition }) }),
+  startTradingAgentsResearch: (symbol: string, includePosition = false) => request<ResearchJob>("/research/tradingagents", { method: "POST", body: JSON.stringify({ symbol, include_position: includePosition }) }),
   tradingAgentsJobs: (symbol: string, includePosition = false) => request<ResearchJob[]>(`/research/tradingagents?symbol=${encodeURIComponent(symbol)}&include_position=${includePosition}`),
   tradingAgentsJob: (id: string, includePosition = false) => request<ResearchJob>(`/research/tradingagents/${encodeURIComponent(id)}?include_position=${includePosition}`),
   notifications: () => request<Array<{ id: string; type: string; message: string; created_at: string; read: boolean }>>("/notifications"),

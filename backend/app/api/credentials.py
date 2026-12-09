@@ -15,6 +15,8 @@ CredentialName = Literal[
     "alpaca_paper_api_key", "alpaca_paper_secret_key",
     "alpaca_live_api_key", "alpaca_live_secret_key",
     "alpaca_market_data_source", "local_llm_host", "local_llm_model",
+    "ollama_model", "lm_studio_model",
+    "research_provider",
 ]
 
 
@@ -24,7 +26,7 @@ class CredentialWrite(BaseModel):
 
 @router.get("")
 async def credential_status(request: Request, response: Response, user: AuthenticatedUser = Depends(current_user)) -> dict[str, bool | str | None]:
-    """Report only whether the current user has saved each credential.
+    """Report credential presence and non-secret research settings.
 
     Args:
         request: Request carrying the credential service.
@@ -32,11 +34,15 @@ async def credential_status(request: Request, response: Response, user: Authenti
         user: Authenticated user.
 
     Returns:
-        Credential presence flags.
+        Credential presence flags and research provider and model identifiers.
     """
     response.headers["Cache-Control"] = "no-store"
     service = cast(CredentialService, request.app.state.credentials)
-    return {**service.status(user.id), "local_llm_model_value": service.get(user.id, "local_llm_model")}
+    return {**service.status(user.id),
+            "local_llm_model_value": service.get(user.id, "local_llm_model"),
+            "ollama_model_value": service.get(user.id, "ollama_model"),
+            "lm_studio_model_value": service.get(user.id, "lm_studio_model"),
+            "research_provider_value": service.get(user.id, "research_provider")}
 
 
 @router.put("/{name}")

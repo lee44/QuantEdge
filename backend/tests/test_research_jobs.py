@@ -1,6 +1,7 @@
 """Research job lifecycle without external model or data calls."""
 
 import asyncio
+from importlib import import_module
 from datetime import date
 from decimal import Decimal
 from types import SimpleNamespace
@@ -51,7 +52,8 @@ def test_submission_returns_before_research_and_restores_result(monkeypatch, job
                                tradingagents_ollama_base_url="http://localhost:11434/v1",
                                tradingagents_lm_studio_model="google/gemma-4-e4b",
                                tradingagents_lm_studio_base_url="http://localhost:1234/v1")
-    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(session_factory=factory, settings=settings)))
+    credentials = SimpleNamespace(get=lambda _user_id, _name: None)
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(session_factory=factory, settings=settings, credentials=credentials)))
     tasks = BackgroundTasks()
     payload = TradingAgentsRequest(symbol="aapl", provider="lm_studio", analysis_date=date(2026, 12, 4))
     queued = asyncio.run(tradingagents_report(payload, request, tasks, owner, None))
@@ -99,6 +101,96 @@ def test_duplicate_active_job_and_sanitized_failure(monkeypatch, job_context):
         assert "secret diagnostic" not in (record.error or "")
 
 
+@pytest.mark.parametrize(("provider", "model_index", "expected_model"),
+                         [("ollama", 7, "qwen3:8b"),
+                          ("lm_studio", 9, "google/gemma-4-e4b")])
+def test_local_provider_uses_its_own_saved_model(job_context, provider, model_index, expected_model):
+    """Keep the two local model IDs separate when queuing research.
+
+    Args:
+        job_context: Temporary database and authenticated users.
+        provider: Selected local research provider.
+        model_index: Provider model position in the worker arguments.
+        expected_model: Saved model ID for that provider.
+    """
+    factory, owner, _other = job_context
+    values = {"ollama_model": "qwen3:8b", "lm_studio_model": "google/gemma-4-e4b"}
+    credentials = SimpleNamespace(get=lambda _user_id, name: values.get(name))
+    settings = SimpleNamespace(tradingagents_openai_model="openai/gpt-4.1",
+                               tradingagents_ollama_model=None,
+                               tradingagents_ollama_base_url="http://localhost:11434/v1",
+                               tradingagents_lm_studio_model=None,
+                               tradingagents_lm_studio_base_url="http://localhost:1234/v1")
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(
+        session_factory=factory, settings=settings, credentials=credentials)))
+    tasks = BackgroundTasks()
+    payload = TradingAgentsRequest(symbol="aapl", provider=provider, analysis_date=date(2026, 12, 4))
+
+    asyncio.run(tradingagents_report(payload, request, tasks, owner, None))
+
+    arguments = tasks.tasks[0].args[2]
+    assert arguments[model_index] == expected_model
+    assert arguments[8] == "http://localhost:11434/v1"
+    assert arguments[10] == "http://localhost:1234/v1"
+
+
+def test_saved_research_provider_controls_job_and_worker(job_context):
+    """Ignore a stale request provider after a user saves a Settings choice.
+
+    Args:
+        job_context: Temporary database and authenticated users.
+    """
+    factory, owner, _other = job_context
+    values = {"research_provider": "lm_studio", "lm_studio_model": "google/gemma-4-e4b"}
+    credentials = SimpleNamespace(get=lambda _user_id, name: values.get(name))
+    settings = SimpleNamespace(tradingagents_openai_model="openai/gpt-4.1",
+                               tradingagents_ollama_model=None,
+                               tradingagents_ollama_base_url="http://localhost:11434/v1",
+                               tradingagents_lm_studio_model=None,
+                               tradingagents_lm_studio_base_url="http://localhost:1234/v1")
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(
+        session_factory=factory, settings=settings, credentials=credentials)))
+    tasks = BackgroundTasks()
+    payload = TradingAgentsRequest(symbol="aapl", provider="ollama", analysis_date=date(2026, 12, 4))
+
+    queued = asyncio.run(tradingagents_report(payload, request, tasks, owner, None))
+
+    assert queued["provider"] == "lm_studio"
+    assert tasks.tasks[0].args[2][2] == "lm_studio"
+    assert tasks.tasks[0].args[2][9] == "google/gemma-4-e4b"
+
+
+def test_default_research_date_uses_host_day_and_rejects_future(monkeypatch):
+    """Avoid a UTC next-day request before TradingAgents reaches that date.
+
+    Args:
+        monkeypatch: Pytest patch fixture.
+    """
+    router_module = import_module("app.api.router")
+
+    class LocalDate(date):
+        """Represent the host still being on December 8 after UTC midnight."""
+
+        @classmethod
+        def today(cls):
+            """Return the current local day.
+
+            Returns:
+                Fixed host date for the boundary test.
+            """
+            return cls(2026, 12, 8)
+
+    monkeypatch.setattr(router_module, "date", LocalDate)
+    payload = TradingAgentsRequest(symbol="NVDA", provider="lm_studio")
+    assert payload.analysis_date == date(2026, 12, 8)
+    future = TradingAgentsRequest(symbol="NVDA", provider="lm_studio", analysis_date=date(2026, 12, 9))
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(settings=SimpleNamespace())))
+    user = AuthenticatedUser("user-1", "one@example.com", "ADMIN")
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(tradingagents_report(future, request, BackgroundTasks(), user, None))
+    assert exc.value.status_code == 422
+
+
 def test_portfolio_research_uses_authenticated_account_position(job_context):
     """Build the TradingAgents context from server state instead of browser amounts.
 
@@ -114,8 +206,10 @@ def test_portfolio_research_uses_authenticated_account_position(job_context):
                                tradingagents_ollama_base_url="http://localhost:11434/v1",
                                tradingagents_lm_studio_model="local/model",
                                tradingagents_lm_studio_base_url="http://localhost:1234/v1")
+    trading = SimpleNamespace(account=lambda _user_id: account, environment="SIMULATION")
     state = SimpleNamespace(session_factory=factory, settings=settings,
-                            trading=SimpleNamespace(account=lambda _user_id: account),
+                            credentials=SimpleNamespace(get=lambda _user_id, _name: None),
+                            trading_for=lambda _user_id: trading,
                             market_data=SimpleNamespace(get_quote=lambda _symbol: SimpleNamespace(last=Decimal("110"), source="SIMULATED")))
     request = SimpleNamespace(app=SimpleNamespace(state=state))
     tasks = BackgroundTasks()

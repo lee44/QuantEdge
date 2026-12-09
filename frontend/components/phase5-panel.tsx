@@ -5,10 +5,9 @@ import { useId, useState } from 'react'
 import { ChevronDown } from 'lucide-react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { api, type ResearchJob, type ResearchProvider } from '@/lib/api'
+import { api, type ResearchJob } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 
 const moneyForResearch = (value?: string) => value === undefined ? '—' : Number(value).toLocaleString('en-US', { style: 'currency', currency: 'USD' })
 
@@ -72,11 +71,16 @@ function ResearchSection({ title, content }: { title: string; content: string })
  *   Generate and report dialogs for the selected ticker.
  */
 export function Phase5Panel({ symbol, includePosition = false }: { symbol: string; includePosition?: boolean }) {
-  const [provider, setProvider] = useState<ResearchProvider>('openai')
   const [generateOpen, setGenerateOpen] = useState(false)
   const [reportsOpen, setReportsOpen] = useState(false)
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null)
   const queryClient = useQueryClient()
+  const me = useQuery({ queryKey: ['me'], queryFn: api.me })
+  const settings = useQuery({ queryKey: ['credentials', me.data?.id], queryFn: api.credentials, enabled: Boolean(me.data?.id) && generateOpen })
+  const provider = settings.data?.research_provider_value
+  const model = provider === 'ollama' ? settings.data?.ollama_model_value ?? settings.data?.local_llm_model_value
+    : provider === 'lm_studio' ? settings.data?.lm_studio_model_value ?? settings.data?.local_llm_model_value : null
+  const missingConfiguration = provider === 'openai' ? !settings.data?.openai_api_key : Boolean(provider && !model)
   const jobs = useQuery({
     queryKey: ['research-jobs', symbol, includePosition],
     queryFn: () => api.tradingAgentsJobs(symbol, includePosition),
@@ -89,7 +93,7 @@ export function Phase5Panel({ symbol, includePosition = false }: { symbol: strin
     refetchInterval: (query) => query.state.data?.status === 'QUEUED' || query.state.data?.status === 'RUNNING' ? 3000 : false,
   })
   const start = useMutation({
-    mutationFn: () => api.startTradingAgentsResearch(symbol, provider, includePosition),
+    mutationFn: () => api.startTradingAgentsResearch(symbol, includePosition),
     onSuccess: (job) => {
       queryClient.setQueryData<ResearchJob[]>(['research-jobs', symbol, includePosition], (current) => [job, ...(current ?? []).filter((item) => item.id !== job.id)])
       setSelectedJobId(null)
@@ -113,18 +117,12 @@ export function Phase5Panel({ symbol, includePosition = false }: { symbol: strin
             Research runs in the background. You can use the site and return to View Analysis Report for the result. {includePosition && 'The current quantity, average entry, unrealized P&L, and cash are sent from your account to TradingAgents. '}OpenAI uses paid API access; Ollama and LM Studio use the model server configured on the backend.
           </DialogDescription>
         </DialogHeader>
-        <div className='space-y-2'>
-          <label className='text-sm font-medium' htmlFor='research-provider'>Model provider</label>
-          <Select value={provider} disabled={start.isPending} onValueChange={(value) => { setProvider(value as ResearchProvider); start.reset() }}>
-            <SelectTrigger id='research-provider'><SelectValue /></SelectTrigger>
-            <SelectContent>
-              <SelectItem value='openai'>OpenAI API</SelectItem>
-              <SelectItem value='ollama'>Ollama (local)</SelectItem>
-              <SelectItem value='lm_studio'>LM Studio (local)</SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
-        <Button type='button' className='mt-4' disabled={start.isPending || activeForProvider} onClick={() => start.mutate()}>
+        <p className='text-sm text-[#d7e2ec]'>Model provider from Settings: {provider === 'lm_studio' ? 'LM Studio' : provider === 'ollama' ? 'Ollama' : provider === 'openai' ? 'OpenAI' : 'Not selected'}</p>
+        {model && <p className='text-xs text-[#8da0b3]'>Model ID: {model}</p>}
+        {settings.isSuccess && !provider && <p className='mt-2 text-sm text-[#8da0b3]'>Choose a research provider in Settings before generating a report.</p>}
+        {settings.isSuccess && provider && missingConfiguration && <p className='mt-2 text-sm text-[#8da0b3]'>Save the {provider === 'openai' ? 'OpenAI API key' : 'model ID'} in Settings before generating a report.</p>}
+        {settings.isError && <p role='alert' className='mt-2 text-sm text-[#fb7185]'>Unable to load research settings.</p>}
+        <Button type='button' className='mt-4' disabled={!provider || missingConfiguration || settings.isPending || settings.isError || start.isPending || activeForProvider} onClick={() => start.mutate()}>
           {start.isPending ? 'Starting…' : activeForProvider ? 'Research in progress' : `Research ${symbol}`}
         </Button>
         {start.isError && <p role='alert' className='mt-3 text-sm text-[#fb7185]'>{start.error.message}</p>}
@@ -175,8 +173,8 @@ export function Phase5Panel({ symbol, includePosition = false }: { symbol: strin
                         <div className='space-y-3'>
                           <section aria-label='Final verdict' className='rounded-lg border border-[#2a3b4d] bg-[#111d29] p-4'>
                             <p className='text-xs font-semibold uppercase tracking-wide text-[#8da0b3]'>Final verdict</p>
-                            <p className={`mt-1 text-2xl font-bold ${report.verdict === 'Buy' ? 'text-[#4ade80]' : report.verdict === 'Sell' ? 'text-[#fb7185]' : report.verdict === 'Hold' ? 'text-[#fbbf24]' : 'text-[#a9b7c5]'}`}>
-                              {report.verdict ?? 'Do Not Buy'}
+                            <p className={`mt-1 text-2xl font-bold ${report.verdict === 'Buy' ? 'text-[#4ade80]' : report.verdict === 'Sell' || report.verdict === "Don't Buy" ? 'text-[#fb7185]' : report.verdict === 'Hold' ? 'text-[#fbbf24]' : 'text-[#a9b7c5]'}`}>
+                              {!includePosition && report.verdict === 'Sell' ? "Don't Buy" : report.verdict ?? "Don't Buy"}
                             </p>
                           </section>
                           <p><b>{report.symbol} research</b> · analyzed {report.analysis_date} · generated {new Date(report.generated_at).toLocaleString()}</p>

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import importlib.util
 import os
 import subprocess
 import sys
@@ -18,6 +19,27 @@ ResearchProvider = Literal["openai", "tauric", "ollama", "lm_studio"]
 
 class ResearchUnavailable(Exception):
     """Raised when TradingAgents cannot produce a research report."""
+
+
+def _research_python() -> str:
+    """Select an interpreter with the optional TradingAgents package installed.
+
+    Returns:
+        Python executable for the isolated research worker.
+
+    Raises:
+        ResearchUnavailable: Neither the server nor its project environment has TradingAgents.
+    """
+    if importlib.util.find_spec("tradingagents") is not None:
+        return sys.executable
+    backend_root = Path(__file__).resolve().parents[2]
+    venv_root = backend_root / ".venv"
+    candidate = venv_root / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    package_installed = ((venv_root / "Lib/site-packages/tradingagents").is_dir()
+                         if os.name == "nt" else any((venv_root / "lib").glob("python*/site-packages/tradingagents")))
+    if candidate.is_file() and package_installed:
+        return str(candidate)
+    raise ResearchUnavailable("TradingAgents is not installed in the backend Python environment")
 
 
 def run_research(symbol: str, analysis_date: date, provider: ResearchProvider, user_id: str,
@@ -77,7 +99,7 @@ def run_research(symbol: str, analysis_date: date, provider: ResearchProvider, u
     context_path = user_root / f"position-{uuid4().hex}.json" if position_context else None
     if context_path:
         context_path.write_text(json.dumps(position_context), encoding="utf-8")
-    command = [sys.executable, "-m", "app.services.tradingagents_worker", symbol,
+    command = [_research_python(), "-m", "app.services.tradingagents_worker", symbol,
                analysis_date.isoformat(), provider, model.strip(), str(output_path)]
     if context_path:
         command.append(str(context_path))
@@ -109,7 +131,8 @@ def run_research(symbol: str, analysis_date: date, provider: ResearchProvider, u
     finally:
         output_path.unlink(missing_ok=True)
     verdict = {"Buy": "Buy", "Overweight": "Buy", "Hold": "Hold",
-               "Underweight": "Sell", "Sell": "Sell"}.get(signal)
+               "Underweight": "Sell" if position_context else "Don't Buy",
+               "Sell": "Sell" if position_context else "Don't Buy"}.get(signal)
     return {"symbol": symbol, "analysis_date": analysis_date.isoformat(),
             "generated_at": datetime.now(UTC).isoformat(), "rating": signal,
             "verdict": verdict,

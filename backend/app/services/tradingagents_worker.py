@@ -20,6 +20,11 @@ def generate_report(symbol: str, analysis_date: str, provider: str, model: str, 
         output_path: Private JSON result path for the parent process.
         context_path: Private server-sourced position snapshot, if supplied.
     """
+    if provider == "lm_studio":
+        # TradingAgents uses an OpenAI-compatible client for LM Studio. The
+        # client requires a key-shaped value, but LM Studio does not use it.
+        os.environ["OPENAI_API_KEY"] = "lm-studio-local"
+
     from tradingagents.default_config import build_default_config  # type: ignore[import-untyped]
     from tradingagents.graph.trading_graph import TradingAgentsGraph  # type: ignore[import-untyped]
     from tradingagents.portfolio import PortfolioContext  # type: ignore[import-untyped]
@@ -28,7 +33,7 @@ def generate_report(symbol: str, analysis_date: str, provider: str, model: str, 
     endpoint = os.environ.get("TRADINGAGENTS_LOCAL_BASE_URL") or None
     config = build_default_config()
     config.update({"llm_provider": graph_provider, "backend_url": endpoint,
-                   "quick_think_backend_url": None, "deep_think_backend_url": None,
+                   "quick_think_backend_url": endpoint, "deep_think_backend_url": endpoint,
                    "quick_think_provider": graph_provider,
                    "deep_think_provider": graph_provider, "quick_think_llm": model.removeprefix("openai/") if provider == "openai" else model,
                    "deep_think_llm": model.removeprefix("openai/") if provider == "openai" else model,
