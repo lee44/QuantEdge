@@ -90,6 +90,17 @@ function InfoLabel({ label, description }: { label: string; description: string 
   )
 }
 
+function InputLabel({ label, description }: { label: string; description: string }) {
+  return (
+    <span className='flex items-center gap-1.5'>
+      {label}
+      <button type='button' className='text-[#7f91a5] transition-colors hover:text-[#38d6c7] focus:outline-none focus:ring-1 focus:ring-[#38d6c7]' title={description} aria-label={`About ${label}`}>
+        <Info className='size-3.5' />
+      </button>
+    </span>
+  )
+}
+
 function formatTradeAxisTimestamp(timestamp: string, startTimestamp: string, endTimestamp: string) {
   const value = new Date(timestamp)
   const start = new Date(startTimestamp).getTime()
@@ -274,7 +285,7 @@ function StrategyParameters({ strategyId, fastPeriods, slowPeriods, onPeriodsCha
       <div className='mt-2 grid gap-3 sm:grid-cols-3'>
         {fields.map((key) => (
           <label key={key} className='text-xs font-semibold text-[#b9d7d3]'>
-            {key.replaceAll('_', ' ')}
+            <InputLabel label={key.replaceAll('_', ' ')} description={`Controls the ${key.replaceAll('_', ' ')} value used by this strategy.`} />
             <Input type='number' min='0' step='any' className='mt-1' value={values[key] ?? ''} onChange={(event) => onValueChange(key, event.target.value)} />
           </label>
         ))}
@@ -309,8 +320,8 @@ export default function SimulationsPage() {
   const [walkForwardTrainFraction, setWalkForwardTrainFraction] = useState('0.5')
   const [walkForwardTestWindow, setWalkForwardTestWindow] = useState('20')
   const [walkForwardStepSize, setWalkForwardStepSize] = useState('20')
-  const [fastPeriods, setFastPeriods] = useState(['3', '5', '8'])
-  const [slowPeriods, setSlowPeriods] = useState(['15', '20', '30'])
+  const [fastPeriods, setFastPeriods] = useState(['3', '5', '8', '10', '20'])
+  const [slowPeriods, setSlowPeriods] = useState(['15', '20', '30', '50', '100'])
   const [strategyParameters, setStrategyParameters] = useState<Record<string, string>>({ ...numericParameterDefaults['rsi-reversion'] })
   const [simulation, setSimulation] = useState<SimulationRun | null>(null)
   const [simulationHistory, setSimulationHistory] = useState<SimulationSummary[]>([])
@@ -1017,7 +1028,7 @@ export default function SimulationsPage() {
                   </div>
                 )}
                 <label className={fieldLabelClass}>
-                  Simulation type
+                  <InputLabel label='Simulation type' description='Choose whether strategy periods are measured in source bars or aggregated trading days.' />
                   <select className='mt-2 flex h-10 w-full rounded-md border border-[#294052] bg-[#101c28] px-3 text-sm text-white' value={timeframe} onChange={(event) => setTimeframe(event.target.value as 'intraday' | 'daily')}>
                     <option value='intraday'>Intraday Simulation</option>
                     <option value='daily'>Day Simulation</option>
@@ -1025,7 +1036,7 @@ export default function SimulationsPage() {
                   <span className='mt-1 block text-xs font-normal text-[#7f91a5]'>{timeframe === 'daily' ? 'Aggregates the source data into one OHLCV bar per trading day; periods count days.' : 'Uses the source bars as provided; periods count bars.'}</span>
                 </label>
                 <label className={fieldLabelClass}>
-                  Simulation name
+                  <InputLabel label='Simulation name' description='Optional name used to identify this saved simulation in history.' />
                   <Input
                     className='mt-2 mb-1'
                     placeholder='Optional — a random name will be generated'
@@ -1034,16 +1045,16 @@ export default function SimulationsPage() {
                   />
                 </label>
                 <label className={fieldLabelClass}>
-                  Symbols
+                  <InputLabel label='Symbols' description={allowsMultipleSymbols ? 'Assets used by the strategy. Pairs-spread requires exactly two symbols.' : 'Asset traded by the strategy during the simulation.'} />
                   <SymbolInput value={symbols} symbols={availableSymbols} multiple={allowsMultipleSymbols} onChange={setSymbols} />
                 </label>
                 <div className='grid gap-4 sm:grid-cols-2'>
                   <label className={fieldLabelClass}>
-                    Start date
+                    <InputLabel label='Start date' description='First date included in the historical simulation window.' />
                     <Input type='date' className='mt-2' value={startDate} onChange={(event) => setStartDate(event.target.value)} />
                   </label>
                   <label className={fieldLabelClass}>
-                    End date
+                    <InputLabel label='End date' description='Last date included in the historical simulation window.' />
                     <Input type='date' className='mt-2' value={endDate} onChange={(event) => setEndDate(event.target.value)} />
                   </label>
                 </div>
@@ -1053,19 +1064,19 @@ export default function SimulationsPage() {
                     <InfoLabel label='Assumptions' description='These are simulation assumptions only. They do not submit orders or change broker risk controls.' />
                   </div>
                   <div className='grid gap-3 sm:grid-cols-2'>
-                    <label className={fieldLabelClass}>Initial cash<Input type='number' min='1' step='any' className='mt-2' value={initialCash} onChange={(event) => setInitialCash(event.target.value)} /></label>
-                    <label className={fieldLabelClass}>Quantity per signal<Input type='number' min='0.0001' step='any' className='mt-2' value={quantity} onChange={(event) => setQuantity(event.target.value)} /></label>
-                    <label className={fieldLabelClass}>Commission per order<Input type='number' min='0' step='any' className='mt-2' value={commission} onChange={(event) => setCommission(event.target.value)} /></label>
-                    <label className={fieldLabelClass}>Slippage (basis points)<Input type='number' min='0' step='0.1' className='mt-2' value={slippageBps} onChange={(event) => setSlippageBps(event.target.value)} /></label>
-                    <label className={fieldLabelClass}>Benchmark symbol<Input className='mt-2' value={benchmarkSymbol} onChange={(event) => setBenchmarkSymbol(event.target.value.toUpperCase())} /></label>
-                    <label className={fieldLabelClass}>Validation method<select className='mt-2 flex h-10 w-full rounded-md border border-[#294052] bg-[#101c28] px-3 text-sm text-white' value={validationMethod} onChange={(event) => setValidationMethod(event.target.value as 'holdout' | 'walk_forward')}><option value='holdout'>Train / held-out test</option><option value='walk_forward'>Walk-forward validation</option></select></label>
+                    <label className={fieldLabelClass}><InputLabel label='Initial cash' description='Starting simulated cash balance used for the backtest.' /><Input type='number' min='1' step='any' className='mt-2' value={initialCash} onChange={(event) => setInitialCash(event.target.value)} /></label>
+                    <label className={fieldLabelClass}><InputLabel label='Quantity per signal' description='Number of shares or units traded whenever the strategy emits a signal.' /><Input type='number' min='0.0001' step='any' className='mt-2' value={quantity} onChange={(event) => setQuantity(event.target.value)} /></label>
+                    <label className={fieldLabelClass}><InputLabel label='Commission per order' description='Fixed simulated commission applied to each order.' /><Input type='number' min='0' step='any' className='mt-2' value={commission} onChange={(event) => setCommission(event.target.value)} /></label>
+                    <label className={fieldLabelClass}><InputLabel label='Slippage (basis points)' description='Price impact applied to simulated executions; 100 basis points equals 1 percent.' /><Input type='number' min='0' step='0.1' className='mt-2' value={slippageBps} onChange={(event) => setSlippageBps(event.target.value)} /></label>
+                    <label className={fieldLabelClass}><InputLabel label='Benchmark symbol' description='Separate buy-and-hold asset used to compare performance; it is not traded by the strategy.' /><Input className='mt-2' value={benchmarkSymbol} onChange={(event) => setBenchmarkSymbol(event.target.value.toUpperCase())} /></label>
+                    <label className={fieldLabelClass}><InputLabel label='Validation method' description='Choose a single train and held-out test split, or repeated walk-forward evaluation.' /><select className='mt-2 flex h-10 w-full rounded-md border border-[#294052] bg-[#101c28] px-3 text-sm text-white' value={validationMethod} onChange={(event) => setValidationMethod(event.target.value as 'holdout' | 'walk_forward')}><option value='holdout'>Train / held-out test</option><option value='walk_forward'>Walk-forward validation</option></select></label>
                   </div>
                   <p className='mt-3 text-xs leading-5 text-[#7f91a5]'>Results include costs, benchmark comparison, drawdown and risk metrics when the server can calculate them. A strong training result is not evidence of out-of-sample performance.</p>
                   <div className='mt-3 grid gap-3 sm:grid-cols-3'>
-                    <label className={fieldLabelClass}>Held-out fraction<Input type='number' min='0.05' max='0.9' step='0.05' className='mt-2' value={testFraction} onChange={(event) => setTestFraction(event.target.value)} /></label>
+                    <label className={fieldLabelClass}><InputLabel label='Held-out fraction' description='Fraction of the historical bars reserved for evaluating the selected strategy configuration.' /><Input type='number' min='0.05' max='0.9' step='0.05' className='mt-2' value={testFraction} onChange={(event) => setTestFraction(event.target.value)} /></label>
                     {validationMethod === 'walk_forward' && <>
-                      <label className={fieldLabelClass}>Train fraction<Input type='number' min='0.1' max='0.9' step='0.05' className='mt-2' value={walkForwardTrainFraction} onChange={(event) => setWalkForwardTrainFraction(event.target.value)} /></label>
-                      <label className={fieldLabelClass}>Test window / step<Input type='number' min='1' step='1' className='mt-2' value={walkForwardTestWindow} onChange={(event) => { setWalkForwardTestWindow(event.target.value); setWalkForwardStepSize(event.target.value) }} /></label>
+                      <label className={fieldLabelClass}><InputLabel label='Train fraction' description='Fraction of each walk-forward window used to fit or select strategy parameters.' /><Input type='number' min='0.1' max='0.9' step='0.05' className='mt-2' value={walkForwardTrainFraction} onChange={(event) => setWalkForwardTrainFraction(event.target.value)} /></label>
+                      <label className={fieldLabelClass}><InputLabel label='Test window / step' description='Number of bars evaluated in each walk-forward test window and the step to the next window.' /><Input type='number' min='1' step='1' className='mt-2' value={walkForwardTestWindow} onChange={(event) => { setWalkForwardTestWindow(event.target.value); setWalkForwardStepSize(event.target.value) }} /></label>
                     </>}
                   </div>
                 </div>
