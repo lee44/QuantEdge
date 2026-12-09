@@ -42,7 +42,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
  */
 function AuthenticatedShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname()
-  const account = useQuery({ queryKey: ['account'], queryFn: api.account, refetchInterval: 5_000 })
+  const account = useQuery({
+    queryKey: ['account'],
+    queryFn: api.account,
+    refetchInterval: pathname === '/' || pathname === '/portfolio' ? 5_000 : false,
+  })
   const tradingMode = account.data?.trading_mode === 'LIVE' ? 'Live' : account.data?.trading_mode === 'PAPER' ? 'Paper' : account.data?.trading_mode === 'SIMULATION' ? 'Simulation' : 'Loading environment'
   return (
     <div className='min-h-screen bg-[#070b11] text-[#e9f0f7] md:grid md:grid-cols-[230px_1fr] lg:grid-cols-[230px_1fr]'>
