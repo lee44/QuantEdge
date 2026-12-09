@@ -58,7 +58,7 @@ export default function PortfolioPage() {
             <div className='mt-4 grid gap-3 sm:grid-cols-3'>
               <div className='rounded-lg border border-[#1d2a38] bg-[#0d141d] p-3'><span className='text-xs text-[#7f91a5]'>Equity</span><div className='mt-1 text-lg font-semibold'>{money(account.data.equity)}</div></div>
               <div className='rounded-lg border border-[#1d2a38] bg-[#0d141d] p-3'><span className='text-xs text-[#7f91a5]'>Cash</span><div className='mt-1 text-lg font-semibold'>{money(account.data.cash)}</div></div>
-              <div className='rounded-lg border border-[#1d2a38] bg-[#0d141d] p-3'><span className='text-xs text-[#7f91a5]'>Connected account</span><div className='mt-1 text-lg font-semibold'>{account.data.data_source === 'ALPACA_PAPER' ? 'Alpaca Paper' : 'Simulation'}</div></div>
+              <div className='rounded-lg border border-[#1d2a38] bg-[#0d141d] p-3'><span className='text-xs text-[#7f91a5]'>Trading account</span><div className='mt-1 text-lg font-semibold'>{account.data.trading_mode === 'LIVE' ? 'Alpaca Live' : account.data.trading_mode === 'PAPER' ? 'Alpaca Paper' : 'Simulation'}</div></div>
             </div>
           )}
         </div>
@@ -94,7 +94,7 @@ export default function PortfolioPage() {
             <div className='flex min-h-[150px] flex-col items-center justify-center gap-2 text-[#7f91a5]'>
               <WalletCards />
               <strong className='text-[#a8b7c5]'>No open positions</strong>
-              <span className='text-xs'>{account.data?.data_source === 'ALPACA_PAPER' ? 'No open positions in the connected Alpaca account.' : 'Submit a simulated buy order to begin.'}</span>
+              <span className='text-xs'>{account.data?.trading_mode === 'PAPER' || account.data?.trading_mode === 'LIVE' ? 'No open positions in the connected Alpaca account.' : 'Submit a simulated buy order to begin.'}</span>
             </div>
           )}
         </section>

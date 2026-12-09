@@ -24,8 +24,11 @@ from app.services.kronos_forecast import (
     run_forecast,
 )
 from app.services.trading import TradingService
+from app.services.credentials import CredentialUnavailable
+from app.services.trading_environment import EnvironmentUnavailable
 from app.services.research_jobs import create_job, execute_job, expire_stale_jobs, job_view
 from app.models import PortfolioResearchJobRecord, ResearchJobRecord
+from app.repositories.trading import TradingRepository
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
@@ -68,6 +71,68 @@ router = APIRouter()
 settings = get_settings()
 
 
+def _trading(request: Request, user: AuthenticatedUser) -> TradingService:
+    """Resolve a trading service for the authenticated user's active environment.
+
+    Args:
+        request: Request containing the user-scoped resolver.
+        user: Authenticated account owner.
+
+    Returns:
+        Service for the selected environment.
+
+    Raises:
+        HTTPException: The selected broker account cannot be verified.
+    """
+    try:
+        return cast(TradingService, request.app.state.trading_for(user.id))
+    except EnvironmentUnavailable as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+
+
+def _alpaca_credentials(request: Request, user: AuthenticatedUser) -> tuple[str, str]:
+    """Load the signed-in user's Alpaca market-data credentials.
+
+    Args:
+        request: Request carrying the credential service.
+        user: Authenticated user.
+
+    Returns:
+        Alpaca API key and secret key.
+    """
+    try:
+        # Prefer the default Paper account pair, then Live, while retaining the
+        # legacy standalone market-data pair for existing installations.
+        source = request.app.state.credentials.get(user.id, "alpaca_market_data_source") or "paper"
+        preferred = "alpaca_live" if source == "live" else "alpaca_paper"
+        fallback = "alpaca_paper" if preferred == "alpaca_live" else "alpaca_live"
+        api_key = _first_credential(request, user, f"{preferred}_api_key", f"{fallback}_api_key", "alpaca_api_key")
+        secret_key = _first_credential(request, user, f"{preferred}_secret_key", f"{fallback}_secret_key", "alpaca_secret_key")
+    except CredentialUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    if not api_key or not secret_key:
+        raise HTTPException(status_code=503, detail="Your Alpaca credentials are required for market data")
+    return api_key, secret_key
+
+
+def _first_credential(request: Request, user: AuthenticatedUser, *names: str) -> str | None:
+    """Return the first configured credential from an ordered list.
+
+    Args:
+        request: Request carrying the credential service.
+        user: Authenticated user.
+        *names: Credential names ordered by preference.
+
+    Returns:
+        The first saved credential, or None when none are configured.
+    """
+    for name in names:
+        value = request.app.state.credentials.get(user.id, name)
+        if value:
+            return value
+    return None
+
+
 def _bot_read(record) -> BotRead:
     """Serialize a persisted bot, including legacy day trading records.
 
@@ -97,21 +162,40 @@ def _bot_read(record) -> BotRead:
 
 @router.get("/bots", response_model=list[BotRead])
 async def bots(request: Request, user: AuthenticatedUser = Depends(current_user)) -> list[BotRead]:
-    return [_bot_read(item) for item in request.app.state.trading.repository.list_bots(user.id) if item.environment == request.app.state.trading.environment]
+    """List the user's bots in the selected environment.
+
+    Args:
+        request: HTTP request with the trading resolver.
+        user: Authenticated account owner.
+
+    Returns:
+        Bots belonging to the user and selected environment.
+    """
+    service = _trading(request, user)
+    return [_bot_read(item) for item in service.repository.list_bots(user.id) if item.environment == service.environment]
 
 
 @router.post("/bots", response_model=BotRead, status_code=status.HTTP_201_CREATED)
 async def create_bot(payload: BotCreate, request: Request, user: AuthenticatedUser = Depends(require_roles("ADMIN", "TRADER")), _csrf: None = Depends(csrf_protected)) -> BotRead:
-    if request.app.state.trading.environment not in {"SIMULATION", "PAPER"}:
-        raise HTTPException(status_code=409, detail="Trading bots require simulation or Alpaca paper mode")
+    """Create a simulation bot for the authenticated user.
+
+    Args:
+        payload: Validated bot configuration.
+        request: HTTP request with the trading resolver.
+        user: Authenticated account owner.
+        _csrf: CSRF protection dependency.
+
+    Returns:
+        Persisted simulation bot.
+    """
+    service = _trading(request, user)
+    if service.environment != "SIMULATION":
+        raise HTTPException(status_code=409, detail="Connected trading bots are unavailable until user-scoped worker routing is verified")
     try:
-        if request.app.state.trading.environment == "PAPER":
-            request.app.state.market_data.get_quote(payload.symbol, require_fresh=False)
-        else:
-            request.app.state.market_data.get_quote(payload.symbol)
+        request.app.state.market_data.get_quote(payload.symbol)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    record = request.app.state.trading.repository.create_bot(
+    record = service.repository.create_bot(
         user.id, payload.name, payload.strategy_id, payload.symbol, {"bot_type": payload.bot_type, "fast_period": payload.fast_period, "slow_period": payload.slow_period, "quantity": str(payload.quantity), "drop_percent": str(payload.drop_percent), "investment_amount": str(payload.investment_amount), "frequency_count": payload.frequency_count, "frequency_unit": payload.frequency_unit}
     )
     return _bot_read(record)
@@ -119,9 +203,24 @@ async def create_bot(payload: BotCreate, request: Request, user: AuthenticatedUs
 
 @router.post("/bots/{bot_id}/{action}", response_model=BotRead)
 async def change_bot(bot_id: str, action: str, request: Request, user: AuthenticatedUser = Depends(require_roles("ADMIN", "TRADER")), _csrf: None = Depends(csrf_protected)) -> BotRead:
+    """Start or stop a simulation bot owned by the user.
+
+    Args:
+        bot_id: Bot identifier.
+        action: Start or stop action.
+        request: HTTP request with the trading resolver.
+        user: Authenticated account owner.
+        _csrf: CSRF protection dependency.
+
+    Returns:
+        Updated bot.
+    """
     if action not in {"start", "stop"}:
         raise HTTPException(status_code=404, detail="Unknown bot action")
-    record = request.app.state.trading.repository.set_bot_status(user.id, bot_id, "RUNNING" if action == "start" else "STOPPED")
+    service = _trading(request, user)
+    if service.environment != "SIMULATION":
+        raise HTTPException(status_code=409, detail="Connected trading bots are unavailable until user-scoped worker routing is verified")
+    record = service.repository.set_bot_status(user.id, bot_id, "RUNNING" if action == "start" else "STOPPED")
     if record is None:
         raise HTTPException(status_code=404, detail="Bot not found")
     return _bot_read(record)
@@ -142,8 +241,12 @@ async def live() -> dict[str, str]:
 
 @router.get("/health/ready")
 async def ready() -> dict[str, str]:
-    mode = getattr(settings, "trading_mode", "simulation")
-    return {"status": "ready", "broker": mode, "market_data": "simulation"}
+    """Report process readiness without implying a user's broker mode is active.
+
+    Returns:
+        Process readiness and its default simulation broker.
+    """
+    return {"status": "ready", "broker": "simulation", "market_data": "simulation"}
 
 
 @router.get("/assets")
@@ -161,11 +264,12 @@ async def assets(request: Request, _user: AuthenticatedUser = Depends(current_us
 
 
 @router.get("/assets/search")
-async def search_assets(q: str, _user: AuthenticatedUser = Depends(current_user)) -> dict[str, list[dict[str, str]]]:
+async def search_assets(q: str, request: Request, _user: AuthenticatedUser = Depends(current_user)) -> dict[str, list[dict[str, str]]]:
     """Search Alpaca's active equity catalog without exposing credentials.
 
     Args:
         q: Ticker or company-name search text.
+        request: Request carrying user credentials.
         _user: Authenticated user required to access the catalog.
 
     Returns:
@@ -173,37 +277,37 @@ async def search_assets(q: str, _user: AuthenticatedUser = Depends(current_user)
     """
     if not q.strip():
         return {"assets": []}
-    if not settings.alpaca_api_key or not settings.alpaca_secret_key:
-        raise HTTPException(status_code=503, detail="Alpaca credentials are required for ticker search")
+    api_key, secret_key = _alpaca_credentials(request, _user)
     try:
-        matches = await to_thread(search_alpaca_assets, q.strip(), settings.alpaca_api_key, settings.alpaca_secret_key)
+        matches = await to_thread(search_alpaca_assets, q.strip(), api_key, secret_key)
     except (OSError, ValueError, KeyError) as exc:
         raise HTTPException(status_code=502, detail="Alpaca ticker search is unavailable") from exc
     return {"assets": matches}
 
 
 @router.get("/discover", response_model=DiscoverRead)
-async def discover(_user: AuthenticatedUser = Depends(current_user)) -> dict[str, object]:
+async def discover(request: Request, _user: AuthenticatedUser = Depends(current_user)) -> dict[str, object]:
     """Discover provider-sourced stock movement, trends, and news attention.
 
     Args:
+        request: Request carrying user credentials.
         _user: Authenticated user required to access discovery.
 
     Returns:
         Three independently available Alpaca discovery sections.
     """
-    if not settings.alpaca_api_key or not settings.alpaca_secret_key:
-        raise HTTPException(status_code=503, detail="Alpaca credentials are required for Discover")
+    api_key, secret_key = _alpaca_credentials(request, _user)
     bucket = int(datetime.now(UTC).timestamp()) // 300
-    return await to_thread(cached_discover, settings.alpaca_api_key, settings.alpaca_secret_key, bucket)
+    return await to_thread(cached_discover, api_key, secret_key, bucket)
 
 
 @router.get("/assets/{symbol}/market")
-async def asset_market(symbol: str, _user: AuthenticatedUser = Depends(current_user)) -> dict[str, object]:
+async def asset_market(symbol: str, request: Request, _user: AuthenticatedUser = Depends(current_user)) -> dict[str, object]:
     """Load Alpaca market data for a selected ticker.
 
     Args:
         symbol: Ticker selected from Alpaca suggestions.
+        request: Request carrying user credentials.
         _user: Authenticated user required to access the data.
 
     Returns:
@@ -212,13 +316,12 @@ async def asset_market(symbol: str, _user: AuthenticatedUser = Depends(current_u
     normalized = symbol.upper()
     if not re.fullmatch(r"[A-Z0-9.\-]{1,16}", normalized):
         raise HTTPException(status_code=422, detail="Invalid ticker symbol")
-    if not settings.alpaca_api_key or not settings.alpaca_secret_key:
-        raise HTTPException(status_code=503, detail="Alpaca credentials are required for market data")
+    api_key, secret_key = _alpaca_credentials(request, _user)
     try:
         asset, snapshot, bars = await gather(
-            to_thread(get_alpaca_asset, normalized, settings.alpaca_api_key, settings.alpaca_secret_key),
-            to_thread(alpaca_snapshot, normalized, settings.alpaca_api_key, settings.alpaca_secret_key),
-            to_thread(alpaca_bars, normalized, settings.alpaca_api_key, settings.alpaca_secret_key),
+            to_thread(get_alpaca_asset, normalized, api_key, secret_key),
+            to_thread(alpaca_snapshot, normalized, api_key, secret_key),
+            to_thread(alpaca_bars, normalized, api_key, secret_key),
         )
     except (OSError, ValueError, KeyError) as exc:
         raise HTTPException(status_code=502, detail="Alpaca market data is unavailable") from exc
@@ -235,6 +338,7 @@ async def asset_market(symbol: str, _user: AuthenticatedUser = Depends(current_u
 async def asset_intraday_bars(
     symbol: str,
     period: Literal["today", "7d"],
+    request: Request,
     _user: AuthenticatedUser = Depends(current_user),
 ) -> dict[str, object]:
     """Load short-period Alpaca IEX bars for a selected Markets ticker.
@@ -242,6 +346,7 @@ async def asset_intraday_bars(
     Args:
         symbol: Ticker selected from Alpaca suggestions.
         period: Today or trailing seven days.
+        request: Request carrying user credentials.
         _user: Authenticated user required to access the data.
 
     Returns:
@@ -250,11 +355,10 @@ async def asset_intraday_bars(
     normalized = symbol.upper()
     if not re.fullmatch(r"[A-Z0-9.\-]{1,16}", normalized):
         raise HTTPException(status_code=422, detail="Invalid ticker symbol")
-    if not settings.alpaca_api_key or not settings.alpaca_secret_key:
-        raise HTTPException(status_code=503, detail="Alpaca credentials are required for market data")
+    api_key, secret_key = _alpaca_credentials(request, _user)
     try:
         bars = await to_thread(
-            alpaca_intraday_bars, normalized, period, settings.alpaca_api_key, settings.alpaca_secret_key
+            alpaca_intraday_bars, normalized, period, api_key, secret_key
         )
     except (OSError, ValueError, KeyError) as exc:
         raise HTTPException(status_code=502, detail="Alpaca intraday data is unavailable") from exc
@@ -264,6 +368,7 @@ async def asset_intraday_bars(
 @router.get("/assets/{symbol}/market/forecast", response_model=KronosForecastRead)
 async def asset_market_forecast(
     symbol: str,
+    request: Request,
     steps: int = Query(default=5, ge=1, le=30),
     interval: Literal["1d", "1h"] = "1d",
     _user: AuthenticatedUser = Depends(current_user),
@@ -272,6 +377,7 @@ async def asset_market_forecast(
 
     Args:
         symbol: Validated selected Markets ticker.
+        request: Request carrying user credentials.
         steps: Number of future US equity sessions or hours.
         interval: Daily or hourly bar cadence.
         _user: Authenticated user required to request inference.
@@ -284,20 +390,19 @@ async def asset_market_forecast(
         raise HTTPException(status_code=422, detail="Invalid ticker symbol")
     if not settings.kronos_source_dir:
         raise HTTPException(status_code=503, detail="Kronos source is not configured")
-    if not settings.alpaca_api_key or not settings.alpaca_secret_key:
-        raise HTTPException(status_code=503, detail="Alpaca credentials are required for Kronos forecasts")
+    api_key, secret_key = _alpaca_credentials(request, _user)
     try:
         history = await to_thread(
             alpaca_hourly_bars if interval == "1h" else alpaca_bars,
-            normalized, settings.alpaca_api_key, settings.alpaca_secret_key,
+            normalized, api_key, secret_key,
         )
         if len(history) < 32:
             raise HTTPException(status_code=422, detail=f"At least 32 Alpaca IEX {'hourly' if interval == '1h' else 'daily'} bars are required")
         input_end = datetime.fromisoformat(str(history[-1]["t"]).replace("Z", "+00:00")).astimezone(UTC)
         if interval == "1h":
-            future = await to_thread(alpaca_future_hours, input_end, steps, settings.alpaca_api_key, settings.alpaca_secret_key)
+            future = await to_thread(alpaca_future_hours, input_end, steps, api_key, secret_key)
         else:
-            future = await to_thread(alpaca_future_sessions, input_end.date(), steps, settings.alpaca_api_key, settings.alpaca_secret_key)
+            future = await to_thread(alpaca_future_sessions, input_end.date(), steps, api_key, secret_key)
         predicted = await to_thread(run_forecast, history, future, settings.kronos_source_dir, interval)
     except HTTPException:
         raise
@@ -400,10 +505,23 @@ async def tradingagents_report(payload: TradingAgentsRequest, request: Request, 
         Persisted job metadata for polling and later retrieval.
     """
     research_settings = request.app.state.settings
+    try:
+        openai_key = request.app.state.credentials.get(_user.id, "openai_api_key") if payload.provider == "openai" else None
+        tauric_key = request.app.state.credentials.get(_user.id, "tauric_api_key") if payload.provider == "tauric" else None
+        local_llm_host = request.app.state.credentials.get(_user.id, "local_llm_host")
+        local_llm_model = request.app.state.credentials.get(_user.id, "local_llm_model")
+    except CredentialUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     symbol = payload.symbol.upper()
     position_context = None
     if payload.include_position:
-        account_state = request.app.state.trading.account(_user.id)
+        service = _trading(request, _user)
+        try:
+            account_state = service.account(_user.id)
+        except Exception as exc:
+            if service.environment == "SIMULATION":
+                raise
+            raise HTTPException(status_code=503, detail="Unable to verify the selected broker account") from exc
         position = account_state.positions.get(symbol)
         if position is None:
             raise HTTPException(status_code=409, detail="Position is no longer open; refresh Portfolio")
@@ -423,11 +541,11 @@ async def tradingagents_report(payload: TradingAgentsRequest, request: Request, 
     if created:
         arguments = (
             symbol, payload.analysis_date, payload.provider, _user.id,
-            research_settings.openai_api_key.get_secret_value() if research_settings.openai_api_key else None,
-            research_settings.tauric_api_key.get_secret_value() if research_settings.tauric_api_key else None,
+            openai_key,
+            tauric_key,
             research_settings.tradingagents_openai_model,
-            research_settings.tradingagents_ollama_model,
-            research_settings.tradingagents_ollama_base_url,
+                                 local_llm_model or research_settings.tradingagents_ollama_model,
+                                 local_llm_host or research_settings.tradingagents_ollama_base_url,
             research_settings.tradingagents_lm_studio_model,
             research_settings.tradingagents_lm_studio_base_url,
             position_context,
@@ -486,24 +604,63 @@ async def get_tradingagents_report(job_id: str, request: Request, user: Authenti
 
 @router.get("/notifications")
 async def notifications(request: Request, user: AuthenticatedUser = Depends(current_user)) -> list[dict[str, object]]:
-    events = request.app.state.trading.repository.list_audit_events(user.id, 20)
+    """List recent audit notifications for the authenticated user.
+
+    Args:
+        request: HTTP request with the trading resolver.
+        user: Authenticated account owner.
+
+    Returns:
+        Recent audit events as notification records.
+    """
+    events = _trading(request, user).repository.list_audit_events(user.id, 20)
     return [{"id": event.id, "type": event.event_type, "message": f"{event.event_type}: {event.detail or 'recorded'}", "created_at": event.created_at, "read": False} for event in events]
 
 
 @router.get("/audit")
 async def audit(request: Request, user: AuthenticatedUser = Depends(current_user), limit: int = 100) -> list[dict[str, object]]:
+    """List the user's recent audit entries.
+
+    Args:
+        request: HTTP request with the trading resolver.
+        user: Authenticated account owner.
+        limit: Maximum number of entries.
+
+    Returns:
+        Recent audit records.
+    """
     if not 1 <= limit <= 200:
         raise HTTPException(status_code=422, detail="limit must be between 1 and 200")
-    events = request.app.state.trading.repository.list_audit_events(user.id, limit)
+    events = _trading(request, user).repository.list_audit_events(user.id, limit)
     return [{"id": event.id, "event_type": event.event_type, "resource_id": event.resource_id, "detail": event.detail, "created_at": event.created_at} for event in events]
 
 
 @router.get("/performance")
 async def performance(request: Request, user: AuthenticatedUser = Depends(current_user)) -> dict[str, object]:
-    snapshots = request.app.state.trading.repository.list_portfolio_snapshots(user.id)
-    account = request.app.state.trading.account(user.id)
+    """Read selected-environment performance for the user.
+
+    Args:
+        request: HTTP request with the trading resolver.
+        user: Authenticated account owner.
+
+    Returns:
+        Equity, return, and stored snapshots.
+    """
+    service = _trading(request, user)
+    snapshots = service.repository.list_portfolio_snapshots(user.id)
+    try:
+        account = service.account(user.id)
+    except Exception as exc:
+        if service.environment == "SIMULATION":
+            raise
+        raise HTTPException(status_code=503, detail="Unable to verify the selected broker account") from exc
     starting = account.starting_equity
-    current = account.cash + sum((position.market_value(request.app.state.market_data.get_quote(position.symbol).last) for position in account.positions.values()), Decimal("0"))
+    try:
+        current = account.cash + sum((position.market_value(service.quote(position.symbol).last) for position in account.positions.values()), Decimal("0"))
+    except Exception as exc:
+        if service.environment == "SIMULATION":
+            raise
+        raise HTTPException(status_code=503, detail="Unable to load broker prices") from exc
     return {
         "starting_equity": starting,
         "current_equity": current.quantize(MONEY),
@@ -513,7 +670,7 @@ async def performance(request: Request, user: AuthenticatedUser = Depends(curren
 
 
 @router.get("/quotes/{symbol}", response_model=QuoteRead)
-async def quote(symbol: str, request: Request, _user: AuthenticatedUser = Depends(current_user)) -> object:
+async def quote(symbol: str, request: Request, user: AuthenticatedUser = Depends(current_user)) -> object:
     """Quote.
 
     Args:
@@ -525,14 +682,19 @@ async def quote(symbol: str, request: Request, _user: AuthenticatedUser = Depend
     The resulting value.
     """
     try:
+        service = _trading(request, user)
+        if service.environment != "SIMULATION":
+            return service.quote(symbol)
         cached = await request.app.state.quote_cache.get(symbol)
         if cached is not None:
-            quote, cached_at = cached
+            cached_quote, cached_at = cached
             if (datetime.now(UTC) - cached_at).total_seconds() <= request.app.state.quote_cache.max_age_seconds:
-                return quote
-        return (await request.app.state.quote_cache.put(request.app.state.market_data.get_quote(symbol)))[0]
+                return cached_quote
+        return (await request.app.state.quote_cache.put(service.quote(symbol)))[0]
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
 
 
 @router.get("/bars/{symbol}", response_model=list[BarRead])
@@ -563,15 +725,33 @@ async def bars(
 
 @router.get("/account", response_model=AccountRead)
 async def account(request: Request, user: AuthenticatedUser = Depends(current_user)) -> AccountRead:
-    service = request.app.state.trading
-    broker_account = service.account(user.id)
+    """Read the user's selected simulation or verified broker account.
+
+    Args:
+        request: HTTP request with the trading resolver.
+        user: Authenticated account owner.
+
+    Returns:
+        Account balances and valued positions.
+    """
+    service = _trading(request, user)
+    try:
+        broker_account = service.account(user.id)
+    except Exception as exc:
+        if service.environment == "SIMULATION":
+            raise
+        raise HTTPException(status_code=503, detail="Unable to verify the selected broker account") from exc
     positions = []
     positions_value = Decimal("0")
     for position in broker_account.positions.values():
-        if service.environment == "PAPER":
-            price = request.app.state.market_data.get_quote(position.symbol, require_fresh=False).last
-        else:
-            price = request.app.state.market_data.get_quote(position.symbol).last
+        try:
+            # Portfolio display can use the latest trade outside market hours;
+            # strict bid/ask freshness remains enforced by the execution path.
+            price = service.valuation_quote(position.symbol).last
+        except Exception as exc:
+            if service.environment == "SIMULATION":
+                raise
+            raise HTTPException(status_code=503, detail="Unable to load broker prices") from exc
         value = position.market_value(price)
         positions_value += value
         positions.append(
@@ -585,19 +765,34 @@ async def account(request: Request, user: AuthenticatedUser = Depends(current_us
             )
         )
     equity = (broker_account.cash + positions_value).quantize(MONEY)
+    buying_power = broker_account.cash
+    if service.environment in {"PAPER", "LIVE"}:
+        try:
+            buying_power = service.broker.buying_power()  # type: ignore[attr-defined]
+        except Exception as exc:
+            raise HTTPException(status_code=503, detail="Unable to load broker buying power") from exc
     return AccountRead(
-        trading_mode=request.app.state.trading.environment,
+        trading_mode=service.environment,
         cash=broker_account.cash.quantize(MONEY),
         equity=equity,
-        buying_power=broker_account.cash.quantize(MONEY),
+        buying_power=buying_power.quantize(MONEY),
         positions=positions,
-        data_source="SIMULATED" if request.app.state.trading.environment == "SIMULATION" else "ALPACA_PAPER",
+        data_source="SIMULATED" if service.environment == "SIMULATION" else f"ALPACA_{service.environment}",
     )
 
 
 @router.get("/orders", response_model=list[OrderRead])
 async def orders(request: Request, user: AuthenticatedUser = Depends(current_user)) -> list[object]:
-    service = cast(TradingService, request.app.state.trading)
+    """List local order records for the user's selected environment.
+
+    Args:
+        request: HTTP request with the trading resolver.
+        user: Authenticated account owner.
+
+    Returns:
+        Environment-isolated order records.
+    """
+    service = _trading(request, user)
     return list(service.orders(user.id))
 
 
@@ -612,13 +807,33 @@ async def paper_order_history(request: Request, _user: AuthenticatedUser = Depen
     Returns:
         Orders reported by the paper broker.
     """
-    service = cast(TradingService, request.app.state.trading)
+    service = _trading(request, _user)
     if service.environment != "PAPER":
         raise HTTPException(status_code=409, detail="Alpaca paper history requires paper mode")
     try:
         return await to_thread(service.paper_order_history)
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Unable to load Alpaca paper order history") from exc
+
+
+@router.get("/orders/connected-history")
+async def connected_order_history(request: Request, user: AuthenticatedUser = Depends(current_user)) -> list[dict[str, str | None]]:
+    """Return the selected user's connected broker order history.
+
+    Args:
+        request: HTTP request containing the trading resolver.
+        user: Authenticated account owner.
+
+    Returns:
+        Orders reported by the user's selected broker account.
+    """
+    service = _trading(request, user)
+    if service.environment not in {"PAPER", "LIVE"}:
+        raise HTTPException(status_code=409, detail="Connected history requires Paper or Live mode")
+    try:
+        return await to_thread(service.paper_order_history)
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Unable to load connected broker order history") from exc
 
 
 @router.post("/orders", response_model=OrderSubmission, status_code=status.HTTP_201_CREATED)
@@ -641,8 +856,9 @@ async def submit_order(
     Returns:
     The resulting value.
     """
+    service = _trading(request, user)
     try:
-        order, decision, duplicate = await request.app.state.trading.submit_order(
+        order, decision, duplicate = await service.submit_order(
             symbol=payload.symbol,
             side=payload.side,
             quantity=payload.quantity,
@@ -655,6 +871,8 @@ async def submit_order(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Unable to submit through the selected broker") from exc
     return OrderSubmission(
         order=OrderRead.model_validate(order, from_attributes=True),
         risk_approved=decision.approved,
@@ -682,7 +900,7 @@ async def cancel_order(
     The resulting value.
     """
     try:
-        return await request.app.state.trading.cancel_order(order_id, user.id)
+        return await _trading(request, user).cancel_order(order_id, user.id)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail="Order not found") from exc
     except ValueError as exc:
@@ -707,6 +925,7 @@ async def kill_switch(
     Returns:
     The resulting value.
     """
-    request.app.state.trading.set_kill_switch(user.id, payload.active)
-    await request.app.state.events.publish({"type": "risk.kill_switch", "active": payload.active})
-    return {"active": payload.active, "mode": "SIMULATION"}
+    environment = request.app.state.trading_environments.selected(user.id)
+    TradingRepository(request.app.state.session_factory, environment).set_kill_switch(user.id, payload.active)
+    await request.app.state.events.publish({"type": "risk.kill_switch", "user_id": user.id, "active": payload.active})
+    return {"active": payload.active, "mode": environment}

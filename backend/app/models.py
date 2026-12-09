@@ -24,7 +24,20 @@ class UserRecord(Base):
     password_hash: Mapped[str] = mapped_column(String(512))
     role: Mapped[str] = mapped_column(String(20), default="ADMIN")
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    selected_environment: Mapped[str] = mapped_column(String(20), default="SIMULATION", server_default="SIMULATION")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class UserCredentialRecord(Base):
+    __tablename__ = "user_credentials"
+    __table_args__ = (UniqueConstraint("user_id", "name"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(40))
+    ciphertext: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 
 class WatchlistRecord(Base):
@@ -69,11 +82,15 @@ class SessionRecord(Base):
 
 class AccountRecord(Base):
     __tablename__ = "brokerage_accounts"
-    __table_args__ = (UniqueConstraint("user_id", "environment"),)
+    __table_args__ = (
+        UniqueConstraint("user_id", "environment"),
+        Index("uq_brokerage_accounts_environment_broker_account_id", "environment", "broker_account_id", unique=True, sqlite_where=text("broker_account_id IS NOT NULL"), postgresql_where=text("broker_account_id IS NOT NULL")),
+    )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     environment: Mapped[str] = mapped_column(String(20), default="SIMULATION")
+    broker_account_id: Mapped[str | None] = mapped_column(String(128))
     cash: Mapped[Decimal] = mapped_column(Numeric(20, 8), default=Decimal("100000"))
     starting_equity: Mapped[Decimal] = mapped_column(Numeric(20, 8), default=Decimal("100000"))
     kill_switch_active: Mapped[bool] = mapped_column(Boolean, default=False)

@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime
+from decimal import Decimal
 from sqlalchemy import delete, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.domain import Account, Order, OrderStatus, OrderType, Position, Side
@@ -53,6 +55,59 @@ class TradingRepository:
             )
             return account, record.kill_switch_active
 
+    def bound_broker_account(self, user_id: str) -> str | None:
+        """Read the broker account bound to a user and this environment.
+
+        Args:
+            user_id: Owner of the environment-specific account.
+
+        Returns:
+            Bound external account identifier, if any.
+        """
+        with self.factory() as session:
+            return session.scalar(select(AccountRecord.broker_account_id).where(
+                AccountRecord.user_id == user_id,
+                AccountRecord.environment == self.environment,
+            ))
+
+    def bind_broker_account(self, user_id: str, broker_account_id: str, account: Account | None = None) -> None:
+        """Bind one verified external account without allowing account takeover.
+
+        Args:
+            user_id: Authenticated account owner.
+            broker_account_id: Identifier returned by the connected broker.
+            account: Broker account snapshot used to initialize the local ledger.
+
+        Raises:
+            ValueError: The account is invalid or belongs to another binding.
+        """
+        if self.environment not in {"PAPER", "LIVE"} or not broker_account_id.strip() or account is None:
+            raise ValueError("A connected environment, broker account ID, and account snapshot are required")
+        try:
+            with self.factory.begin() as session:
+                record = self._account_record(session, user_id)
+                if record.broker_account_id not in {None, broker_account_id}:
+                    raise ValueError("A different broker account is already bound to this environment")
+                if record.broker_account_id is None:
+                    legacy_order = session.scalar(select(OrderRecord.id).where(
+                        OrderRecord.account_id == record.id,
+                    ).limit(1))
+                    if legacy_order is not None:
+                        raise ValueError("An unbound account with existing orders requires manual review")
+                    record.broker_account_id = broker_account_id
+                    if account is not None:
+                        record.cash = account.cash
+                        record.starting_equity = account.starting_equity
+                        session.execute(delete(PositionRecord).where(PositionRecord.account_id == record.id))
+                        session.add_all(PositionRecord(
+                            account_id=record.id,
+                            symbol=position.symbol,
+                            quantity=position.quantity,
+                            average_entry_price=position.average_entry_price,
+                        ) for position in account.positions.values())
+        except IntegrityError as exc:
+            raise ValueError("Broker account is already bound to another user") from exc
+
     def risk_profile(self, user_id: str) -> tuple[object, object, object] | None:
         with self.factory() as session:
             record = session.scalar(select(RiskProfileRecord).where(RiskProfileRecord.user_id == user_id))
@@ -63,12 +118,23 @@ class TradingRepository:
             return list(session.scalars(select(WatchlistRecord).where(WatchlistRecord.user_id == user_id).order_by(WatchlistRecord.created_at)).all())
 
     def add_watchlist(self, user_id: str, symbol: str) -> WatchlistRecord:
+        """Add a symbol to one user's watchlist.
+
+        Args:
+            user_id: Watchlist owner.
+            symbol: Market symbol to add.
+
+        Returns:
+            Persisted watchlist item.
+        """
         normalized = symbol.upper().strip()
         with self.factory.begin() as session:
             if session.scalar(select(WatchlistRecord).where(WatchlistRecord.user_id == user_id, WatchlistRecord.symbol == normalized)):
                 raise ValueError("symbol is already in the watchlist")
             record = WatchlistRecord(user_id=user_id, symbol=normalized)
-            session.add(record); session.flush(); return record
+            session.add(record)
+            session.flush()
+            return record
 
     def remove_watchlist(self, user_id: str, symbol: str) -> None:
         with self.factory.begin() as session:
@@ -91,9 +157,23 @@ class TradingRepository:
                 record.last_heartbeat_at = utcnow()
 
     def create_bot(self, user_id: str, name: str, strategy_id: str, symbol: str, parameters: dict[str, object]) -> BotRecord:
+        """Persist a stopped bot in this trading environment.
+
+        Args:
+            user_id: Bot owner.
+            name: Display name.
+            strategy_id: Strategy identifier.
+            symbol: Market symbol.
+            parameters: Strategy parameters.
+
+        Returns:
+            Persisted bot.
+        """
         with self.factory.begin() as session:
             record = BotRecord(user_id=user_id, name=name.strip(), strategy_id=strategy_id, symbol=symbol.upper().strip(), parameters_json=json.dumps(parameters, default=str), environment=self.environment, status="STOPPED")
-            session.add(record); session.flush(); return record
+            session.add(record)
+            session.flush()
+            return record
 
     def update_bot_parameters(self, bot_id: str, parameters: dict[str, object]) -> None:
         """Persist mutable strategy state for a bot.
@@ -136,17 +216,37 @@ class TradingRepository:
             return created_at.replace(tzinfo=UTC) if created_at.tzinfo is None else created_at.astimezone(UTC)
 
     def set_bot_status(self, user_id: str, bot_id: str, status: str) -> BotRecord | None:
+        """Set one owner's bot status in this environment.
+
+        Args:
+            user_id: Bot owner.
+            bot_id: Bot identifier.
+            status: New bot status.
+
+        Returns:
+            Updated bot or None when it is not owned here.
+        """
         with self.factory.begin() as session:
             record = session.scalar(select(BotRecord).where(BotRecord.user_id == user_id, BotRecord.id == bot_id, BotRecord.environment == self.environment))
-            if record is None: return None
-            record.status = status; record.last_error = None
-            session.flush(); return record
+            if record is None:
+                return None
+            record.status = status
+            record.last_error = None
+            session.flush()
+            return record
 
-    def set_risk_profile(self, user_id: str, limits: tuple[object, object, object]) -> None:
+    def set_risk_profile(self, user_id: str, limits: tuple[Decimal, Decimal, Decimal]) -> None:
+        """Store a user's risk limits.
+
+        Args:
+            user_id: Profile owner.
+            limits: Maximum notional, position percent, and quantity.
+        """
         with self.factory.begin() as session:
             record = session.scalar(select(RiskProfileRecord).where(RiskProfileRecord.user_id == user_id))
             if record is None:
-                record = RiskProfileRecord(user_id=user_id, max_order_notional=limits[0], max_position_percent=limits[1], max_order_quantity=limits[2]); session.add(record)
+                record = RiskProfileRecord(user_id=user_id, max_order_notional=limits[0], max_position_percent=limits[1], max_order_quantity=limits[2])
+                session.add(record)
             else:
                 record.max_order_notional, record.max_position_percent, record.max_order_quantity = limits
 
@@ -184,30 +284,120 @@ class TradingRepository:
             account = self._account_record(session, user_id)
             return len(session.scalars(select(OrderRecord).where(OrderRecord.account_id == account.id, OrderRecord.status.in_((OrderStatus.ACCEPTED.value, OrderStatus.SUBMITTED.value, OrderStatus.UNKNOWN.value)))).all())
 
-    def pending_orders(self) -> list[tuple[str, Order]]:
+    def pending_orders(self, user_id: str | None = None) -> list[tuple[str, Order]]:
+        """List unsettled orders, including intents without a broker ID.
+
+        Args:
+            user_id: Restrict to the broker account owner when provided.
+
+        Returns:
+            Owner and order for every unsettled order in this environment.
+        """
         with self.factory() as session:
-            rows = session.execute(select(AccountRecord.user_id, OrderRecord).join(OrderRecord).where(AccountRecord.environment == self.environment, OrderRecord.status.in_([OrderStatus.SUBMITTED.value, OrderStatus.UNKNOWN.value]))).all()
+            statement = select(AccountRecord.user_id, OrderRecord).join(OrderRecord).where(
+                AccountRecord.environment == self.environment,
+                OrderRecord.status.in_([OrderStatus.SUBMITTED.value, OrderStatus.UNKNOWN.value]),
+            )
+            if user_id is not None:
+                statement = statement.where(AccountRecord.user_id == user_id)
+            rows = session.execute(statement).all()
             return [(user_id, self._to_domain(order)) for user_id, order in rows]
 
-    def apply_fill(self, user_id: str, order: Order, quantity, price, execution_id: str | None) -> None:
+    def save_intent(self, user_id: str, order: Order, account: Account, risk_reasons: tuple[str, ...] = ()) -> None:
+        """Commit an uncertain order intent before any broker network call.
+
+        Args:
+            user_id: Authenticated account owner.
+            order: Risk-approved order with a stable client order ID.
+            account: Local account snapshot for the selected environment.
+            risk_reasons: Risk service findings to audit with the intent.
+        """
+        order.status = OrderStatus.UNKNOWN
+        self.save(user_id, order, account, "order.intent", risk_approved=True, risk_reasons=risk_reasons)
+
+    def record_submission(self, user_id: str, order: Order) -> None:
+        """Persist broker acknowledgement or an unresolved submission outcome.
+
+        Args:
+            user_id: Authenticated account owner.
+            order: Order carrying its current broker ID and status.
+        """
         account, _ = self.load_account(user_id)
-        current = account.positions.get(order.symbol)
-        value = quantity * price
-        if order.side is Side.BUY:
-            old_qty = current.quantity if current else 0
-            old_cost = old_qty * current.average_entry_price if current else 0
-            account.positions[order.symbol] = Position(order.symbol, old_qty + quantity, (old_cost + value) / (old_qty + quantity))
-            account.cash -= value
-        else:
-            if current is None or current.quantity < quantity:
-                raise ValueError("broker fill exceeds recorded position")
-            current.quantity -= quantity
-            account.cash += value
-            if current.quantity == 0: del account.positions[order.symbol]
-        order.filled_quantity = quantity
-        order.filled_average_price = price
-        order.status = OrderStatus.FILLED
-        self.save(user_id, order, account, "order.filled")
+        self.save(user_id, order, account, "order.submission")
+
+    def apply_fill(self, user_id: str, order: Order, cumulative_quantity: Decimal,
+                   cumulative_average_price: Decimal, execution_id: str | None) -> None:
+        """Apply only newly observed broker fill value in one transaction.
+
+        Args:
+            user_id: Authenticated account owner.
+            order: Previously persisted order.
+            cumulative_quantity: Broker's total filled quantity for this order.
+            cumulative_average_price: Broker's average price across all fills.
+            execution_id: Broker execution reference when available.
+
+        Raises:
+            ValueError: Broker fill regresses, exceeds the order, or exceeds a sell position.
+        """
+        if cumulative_quantity <= 0 or cumulative_average_price <= 0:
+            raise ValueError("Broker fill quantity and price must be positive")
+        with self.factory.begin() as session:
+            account_record = self._account_record(session, user_id)
+            record = session.scalar(select(OrderRecord).where(
+                OrderRecord.id == order.id, OrderRecord.account_id == account_record.id,
+            ).with_for_update())
+            if record is None:
+                raise ValueError("Order is not in this account")
+            previous_quantity = record.filled_quantity or Decimal("0")
+            if cumulative_quantity < previous_quantity or cumulative_quantity > record.quantity:
+                raise ValueError("Broker fill quantity is inconsistent")
+            if cumulative_quantity == previous_quantity:
+                return
+            previous_value = previous_quantity * (record.filled_average_price or Decimal("0"))
+            cumulative_value = cumulative_quantity * cumulative_average_price
+            delta_quantity = cumulative_quantity - previous_quantity
+            delta_value = cumulative_value - previous_value
+            if delta_value <= 0:
+                raise ValueError("Broker cumulative fill value is inconsistent")
+            delta_price = delta_value / delta_quantity
+            position = session.scalar(select(PositionRecord).where(
+                PositionRecord.account_id == account_record.id,
+                PositionRecord.symbol == record.symbol,
+            ).with_for_update())
+            if record.side == Side.BUY.value:
+                if position is None:
+                    position = PositionRecord(account_id=account_record.id, symbol=record.symbol,
+                                              quantity=Decimal("0"), average_entry_price=Decimal("0"))
+                    session.add(position)
+                old_cost = position.quantity * position.average_entry_price
+                position.quantity += delta_quantity
+                position.average_entry_price = (old_cost + delta_value) / position.quantity
+                account_record.cash -= delta_value
+            else:
+                if position is None or position.quantity < delta_quantity:
+                    raise ValueError("Broker sell fill exceeds recorded position")
+                position.quantity -= delta_quantity
+                account_record.cash += delta_value
+                if position.quantity == 0:
+                    session.delete(position)
+            record.filled_quantity = cumulative_quantity
+            record.filled_average_price = cumulative_average_price
+            record.status = (OrderStatus.FILLED.value if cumulative_quantity == record.quantity
+                             else OrderStatus.SUBMITTED.value)
+            # Alpaca's order ID can be the only execution reference; the cumulative
+            # quantity distinguishes successive partial-fill observations.
+            fill_key = f"{record.client_order_id}:{cumulative_quantity}"
+            session.add(ExecutionRecord(order_id=record.id, quantity=delta_quantity,
+                                        price=delta_price, broker_execution_id=fill_key))
+            session.add(CashFlowRecord(account_id=account_record.id, order_id=record.id,
+                                       amount=(-delta_value if record.side == Side.BUY.value else delta_value),
+                                       reason="execution"))
+            session.add(OrderEventRecord(order_id=record.id, status=record.status,
+                                         detail=f"Cumulative broker fill {cumulative_quantity}"))
+            session.add(PortfolioSnapshotRecord(account_id=account_record.id,
+                                                cash=account_record.cash, equity=account_record.cash))
+            session.add(AuditLogRecord(user_id=user_id, event_type="order.filled",
+                                       resource_id=record.id, detail=record.status))
 
     def get_order(self, user_id: str, order_id: str) -> Order | None:
         with self.factory() as session:
@@ -220,10 +410,23 @@ class TradingRepository:
             return None if record is None else self._to_domain(record)
 
     def save(self, user_id: str, order: Order, account: Account, event_type: str, *, risk_approved: bool | None = None, risk_reasons: tuple[str, ...] = ()) -> None:
+        """Persist order state while protecting connected fill accounting.
+
+        Args:
+            user_id: Account owner.
+            order: Order state to persist.
+            account: Current local account snapshot.
+            event_type: Audit event category.
+            risk_approved: Optional centralized risk decision.
+            risk_reasons: Risk findings for the audit record.
+        """
         with self.factory.begin() as session:
             account_record = self._account_record(session, user_id)
-            account_record.cash = account.cash
             existing = session.get(OrderRecord, order.id)
+            preserve_ledger = (self.environment in {"PAPER", "LIVE"} and existing is not None
+                               and existing.filled_quantity > 0)
+            if not preserve_ledger:
+                account_record.cash = account.cash
             if existing is None:
                 existing = OrderRecord(
                     id=order.id,
@@ -245,39 +448,50 @@ class TradingRepository:
                 )
                 session.add(existing)
             else:
+                if existing.account_id != account_record.id:
+                    raise ValueError("Order is not in this account")
+                if existing.filled_quantity > order.filled_quantity:
+                    order.filled_quantity = existing.filled_quantity
+                    order.filled_average_price = existing.filled_average_price
+                if existing.status in {OrderStatus.FILLED.value, OrderStatus.CANCELED.value,
+                                       OrderStatus.REJECTED.value}:
+                    order.status = OrderStatus(existing.status)
                 existing.status = order.status.value
-                existing.broker_order_id = order.broker_order_id
+                existing.broker_order_id = order.broker_order_id or existing.broker_order_id
                 existing.filled_quantity = order.filled_quantity
                 existing.filled_average_price = order.filled_average_price
                 existing.rejection_reason = order.rejection_reason
-            session.execute(
-                delete(PositionRecord).where(PositionRecord.account_id == account_record.id)
-            )
-            session.add_all(
-                [
-                    PositionRecord(
-                        account_id=account_record.id,
-                        symbol=position.symbol,
-                        quantity=position.quantity,
-                        average_entry_price=position.average_entry_price,
-                    )
-                    for position in account.positions.values()
-                ]
-            )
+            if not preserve_ledger:
+                session.execute(
+                    delete(PositionRecord).where(PositionRecord.account_id == account_record.id)
+                )
+                session.add_all(
+                    [
+                        PositionRecord(
+                            account_id=account_record.id,
+                            symbol=position.symbol,
+                            quantity=position.quantity,
+                            average_entry_price=position.average_entry_price,
+                        )
+                        for position in account.positions.values()
+                    ]
+                )
             session.add(
                 OrderEventRecord(
                     order_id=order.id, status=order.status.value, detail=order.rejection_reason
                 )
             )
-            if order.status is OrderStatus.FILLED and order.filled_average_price is not None:
+            if self.environment == "SIMULATION" and order.status is OrderStatus.FILLED and order.filled_average_price is not None:
                 execution_id = f"{order.id}:fill"
                 if session.scalar(select(ExecutionRecord).where(ExecutionRecord.order_id == order.id, ExecutionRecord.broker_execution_id == (order.broker_order_id or execution_id))) is None:
-                    session.add(ExecutionRecord(id=execution_id, order_id=order.id, quantity=order.filled_quantity, price=order.filled_average_price, broker_execution_id=order.broker_order_id or execution_id))
+                    session.add(ExecutionRecord(order_id=order.id, quantity=order.filled_quantity,
+                                                price=order.filled_average_price,
+                                                broker_execution_id=order.broker_order_id or execution_id))
                     signed_value = order.filled_quantity * order.filled_average_price
                     session.add(CashFlowRecord(account_id=account_record.id, order_id=order.id, amount=(-signed_value if order.side is Side.BUY else signed_value), reason="execution"))
             if risk_approved is not None:
                 session.add(RiskEventRecord(user_id=user_id, order_id=order.id, approved=risk_approved, reasons="; ".join(risk_reasons) or None))
-            session.add(PortfolioSnapshotRecord(account_id=account_record.id, cash=account.cash, equity=account.cash,))
+            session.add(PortfolioSnapshotRecord(account_id=account_record.id, cash=account_record.cash, equity=account_record.cash,))
             session.add(
                 AuditLogRecord(
                     user_id=user_id,

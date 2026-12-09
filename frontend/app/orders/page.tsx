@@ -22,14 +22,15 @@ export default function OrdersPage() {
   const [orderDialogOpen, setOrderDialogOpen] = useState(false)
   const [expandedOrderId, setExpandedOrderId] = useState<string | null>(null)
   const account = useQuery({ queryKey: ['account'], queryFn: api.account })
-  const orders = useQuery({ queryKey: ['orders'], queryFn: api.orders, enabled: account.data?.trading_mode?.toUpperCase() === 'SIMULATION', refetchInterval: 5_000 })
-  const paperMode = account.data?.trading_mode?.toUpperCase() === 'PAPER'
-  const paperOrders = useQuery({ queryKey: ['orders', 'alpaca-paper'], queryFn: api.paperOrderHistory, enabled: paperMode, refetchInterval: 15_000 })
-  const history = paperMode ? paperOrders : orders
+  const mode = account.data?.trading_mode?.toUpperCase()
+  const connected = mode === 'PAPER' || mode === 'LIVE'
+  const orders = useQuery({ queryKey: ['orders', 'simulation'], queryFn: api.orders, enabled: mode === 'SIMULATION', refetchInterval: 5_000 })
+  const connectedOrders = useQuery({ queryKey: ['orders', mode], queryFn: api.connectedOrderHistory, enabled: connected, refetchInterval: 15_000 })
+  const history = connected ? connectedOrders : orders
   return (
     <AppShell>
       <PageLayout>
-        <PageHeader eyebrow='EXECUTION' title='Orders' description='Submit, monitor, and cancel simulated or paper orders.' />
+        <PageHeader eyebrow='EXECUTION' title='Orders' description='Submit and monitor orders in your active trading environment.' />
         <div className='mb-4 flex justify-end'>
           <Dialog open={orderDialogOpen} onOpenChange={setOrderDialogOpen}>
             <DialogTrigger asChild><Button>Order</Button></DialogTrigger>
@@ -44,7 +45,7 @@ export default function OrdersPage() {
         </div>
         <Card>
           <CardHeader>
-              <SectionHeading title={paperMode ? 'Alpaca paper order history' : 'Order history'} action={<span className='text-xs text-[#7f91a5]'>{history.data?.length ?? 0} total</span>} />
+              <SectionHeading title={connected ? `Alpaca ${mode === 'LIVE' ? 'live' : 'paper'} order history` : 'Simulation order history'} action={<span className='text-xs text-[#7f91a5]'>{history.data?.length ?? 0} total</span>} />
           </CardHeader>
           <CardContent>
             {(account.isPending || history.isPending) && <PageSkeleton />}

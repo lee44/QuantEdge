@@ -35,7 +35,7 @@ Next.js UI --REST/WebSocket--> FastAPI application
                                            Account/positions
 ```
 
-The API owns all risk and brokerage operations. The frontend has no brokerage credentials. Strategies will propose orders but will not be allowed to call a broker directly.
+The API owns all risk and brokerage operations. Users may enter market-data keys in Settings; saved values are encrypted on the backend and never returned to the frontend. Strategies will propose orders but will not be allowed to call a broker directly.
 
 ## Local development
 
@@ -64,12 +64,20 @@ npm run dev
 
 Open <http://localhost:3000>. API documentation is at <http://localhost:8000/docs>.
 
+### Personal integration credentials
+
+Each signed-in user can save their own Alpaca market-data key pair and OpenAI research key in **Settings → General**. The backend encrypts these values before storing them in the database. The browser receives only configured status, never a saved value. Removing a key clears that user's value. These credentials do not switch the trading environment or enable live orders; simulation remains available without them.
+
+Settings also accepts separate Alpaca paper and live account keys and shows the server's trading-environment status. Paper and Live selection remain unavailable while the per-user broker execution and recovery path is incomplete. Saving keys never activates either mode. Live additionally requires an operator-managed backend gate. If legacy configuration requests `TRADING_MODE=paper` or `TRADING_MODE=live`, the backend logs that the mode is unavailable and starts in simulation; the process-wide broker is not activated. Use simulation while connected paths are completed and verified.
+
+Before saving credentials, set a persistent `CREDENTIAL_ENCRYPTION_KEY` in `backend/.env` or the backend process environment. Generate a Fernet key once with `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"` and store it outside version control. Use the same key after restarts and across backend processes. Losing or rotating it without re-encrypting stored values makes existing credentials unreadable. Keep database, session, and encryption configuration on the backend host.
+
 ### Optional Kronos Markets forecast
 
 The Markets chart can request a five session daily candle forecast from Kronos-base. Historical candles come from Alpaca IEX; forecast candles are model predictions. This feature does not submit orders and is optional for simulation.
 Kronos predicts candle fields independently; QuantEdge expands predicted high and low when needed so each candle contains its predicted open and close.
 
-On the backend host, install the optional dependencies with `python -m pip install -e ".[kronos]"` from `backend`, then clone the [Kronos source](https://github.com/shiyu-coder/Kronos) at a reviewed revision. Set `KRONOS_SOURCE_DIR` to that checkout's absolute path in `backend/.env` or the backend process environment. The backend loads the model and tokenizer from the Hugging Face Hub on first forecast, so that first request needs network access and may take longer. The source checkout and model weights are not committed to QuantEdge. Alpaca credentials (`ALPACA_API_KEY` and `ALPACA_SECRET_KEY`) are required for this Markets feature; brokerage credentials remain on the backend.
+On the backend host, install the optional dependencies with `python -m pip install -e ".[kronos]"` from `backend`, then clone the [Kronos source](https://github.com/shiyu-coder/Kronos) at a reviewed revision. Set `KRONOS_SOURCE_DIR` to that checkout's absolute path in `backend/.env` or the backend process environment. The backend loads the model and tokenizer from the Hugging Face Hub on first forecast, so that first request needs network access and may take longer. The source checkout and model weights are not committed to QuantEdge. Each user needs their Alpaca market-data credentials in Settings for this Markets feature.
 
 Kronos's inference dependencies are optional; ordinary simulation does not install PyTorch. If Kronos is not configured, the forecast button reports the setup error while the ordinary Markets graph remains available.
 
@@ -77,13 +85,12 @@ Kronos's inference dependencies are optional; ordinary simulation does not insta
 
 After choosing a ticker on Markets, the Generate report dialog runs the installed TradingAgents Python package with OpenAI, Ollama, or LM Studio. TradingAgents provides the research and cites its data sources. This flow is separate from QuantEdge's simulated advisory data and cannot submit orders. OpenAI provider calls may incur charges. QuantEdge simulation works without this setup.
 
-Install the backend requirements, including TradingAgents v0.7.1, into the backend virtual environment. Set `OPENAI_API_KEY` in `backend/.env` or the backend process environment. For example, in PowerShell:
+Install the backend requirements, including TradingAgents v0.7.1, into the backend virtual environment. Each user can save an OpenAI key in Settings → General for OpenAI research. For example, start the backend in PowerShell with:
 
 ```powershell
 cd backend
 .venv\Scripts\Activate.ps1
 $env:PYTHONIOENCODING = "utf-8"
-$env:OPENAI_API_KEY = "your-openai-key"
 python -m uvicorn app.main:app --reload
 ```
 

@@ -37,7 +37,7 @@ def test_paper_adapter_submits_with_client_id_and_maps_status():
     adapter = AlpacaPaperAdapter(api_key="key", secret_key="secret", client=fake)
     order = Order("AAPL", Side.BUY, Decimal("2"), OrderType.MARKET, "idem-1234")
     assert adapter.submit(order, idempotency_key="idem-1234") == "alpaca-1"
-    assert fake.submitted.client_order_id == "idem-1234"
+    assert fake.submitted.client_order_id == order.client_order_id
     assert adapter.status("alpaca-1").status is OrderStatus.SUBMITTED
     fake.result = SimpleNamespace(id="alpaca-1", status="filled", filled_qty="2", filled_avg_price="123.45")
     filled = adapter.status("alpaca-1")

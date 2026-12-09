@@ -17,6 +17,14 @@ const links = [
   ['/bots', 'Trading bots', Bot],
   ['/risk', 'Risk center', ShieldCheck],
 ] as const
+/** Wrap authenticated pages in the shared navigation.
+ *
+ * Args:
+ *   children: Page content.
+ *
+ * Returns:
+ *   Authenticated application shell.
+ */
 export function AppShell({ children }: { children: React.ReactNode }) {
   return (
     <AuthGate>
@@ -24,10 +32,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     </AuthGate>
   )
 }
+/** Show the server-confirmed trading mode in navigation.
+ *
+ * Args:
+ *   children: Page content.
+ *
+ * Returns:
+ *   Navigation and current page.
+ */
 function AuthenticatedShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname()
   const account = useQuery({ queryKey: ['account'], queryFn: api.account, refetchInterval: 5_000 })
-  const tradingMode = account.data?.trading_mode ?? 'SIMULATION'
+  const tradingMode = account.data?.trading_mode ?? 'Loading mode'
   return (
     <div className='min-h-screen bg-[#070b11] text-[#e9f0f7] md:grid md:grid-cols-[230px_1fr] lg:grid-cols-[230px_1fr]'>
       <aside className='sticky top-0 hidden h-screen flex-col border-r border-[#1d2a38] bg-[#080d14] px-3.5 py-6 md:flex lg:px-3.5'>
@@ -57,10 +73,6 @@ function AuthenticatedShell({ children }: { children: React.ReactNode }) {
           <Link className='flex items-center gap-3 rounded-lg px-3 py-2.5 text-[#8da0b3] hover:bg-[#102521] hover:text-[#dffffc]' href='/settings'>
             <Settings className='size-[17px]' /> Settings
           </Link>
-          <div className='mt-3 border-t border-[#1d2a38] px-3 pt-4 text-xs text-[#a8b7c5]'>
-            <span className='mr-2 inline-block size-2 rounded-full bg-[#4ade80] shadow-[0_0_8px_#4ade80]' />
-            {tradingMode} connected<small className='mt-2 block pl-4 text-[#586a7c]'>{account.data?.data_source ?? 'SIMULATED'} feed</small>
-          </div>
         </div>
       </aside>
       <main className='min-w-0'>

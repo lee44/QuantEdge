@@ -10,7 +10,7 @@ from app.domain import Bar
 from app.indicators import atr, ema, rsi, sma
 from app.strategies.rules import evaluate_rule
 from app.strategies.contracts import StrategyContext
-from app.workers.locks import InMemoryBotLock
+from workers.locks import InMemoryBotLock
 
 
 @pytest.fixture(autouse=True)

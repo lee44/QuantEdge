@@ -45,8 +45,12 @@ export type Order = {
   rejection_reason: string | null;
   created_at: string;
 };
-export type PaperOrder = { id: string; client_order_id: string; symbol: string; side: string; quantity: string; order_type: string; status: string; filled_quantity: string; filled_average_price: string | null; submitted_at: string | null };
+export type ConnectedOrder = { id: string; client_order_id: string; symbol: string; side: string; quantity: string; order_type: string; status: string; filled_quantity: string; filled_average_price: string | null; submitted_at: string | null };
 export type User = { id: string; email: string; role: "ADMIN" | "TRADER" | "ANALYST" | "VIEWER"; is_active: boolean };
+export type CredentialName = 'alpaca_api_key' | 'alpaca_secret_key' | 'alpaca_paper_api_key' | 'alpaca_paper_secret_key' | 'alpaca_live_api_key' | 'alpaca_live_secret_key' | 'alpaca_market_data_source' | 'openai_api_key' | 'tauric_api_key' | 'local_llm_host' | 'local_llm_model';
+export type CredentialStatus = Record<CredentialName, boolean> & { local_llm_model_value: string | null };
+export type TradingEnvironment = 'SIMULATION' | 'PAPER' | 'LIVE';
+export type TradingEnvironmentStatus = { selected: TradingEnvironment; active: boolean; paper_configured: boolean; live_configured: boolean; live_enabled: boolean; paper_available: boolean; live_available: boolean; reason?: string | null };
 export type ScreenerRow = { symbol: string; last: string; change_percent: string; short_average: string; long_average: string; trend: string; volume: number };
 export type DiscoverPriceRow = { symbol: string; price: number; change_percent: number; volume: number | null; reason: string; as_of: string };
 export type DiscoverNewsRow = { symbol: string; article_count: number; reason: string; as_of: string; articles: Array<{ headline: string; url: string; source: string; published_at: string }> };
@@ -82,6 +86,46 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   me: () => request<{ id: string; email: string; role: string }>("/auth/me"),
+  /** Return configured flags for the signed-in user's integrations.
+   *
+   * Returns:
+   *   Secret names mapped to configured flags.
+   */
+  credentials: () => request<CredentialStatus>("/credentials"),
+  /** Save one user-owned secret without reading it back.
+   *
+   * Args:
+   *   name: Integration credential identifier.
+   *   value: New secret value.
+   *
+   * Returns:
+   *   Configured status without the saved value.
+   */
+  saveCredential: (name: CredentialName, value: string) => request<{ configured: boolean }>(`/credentials/${name}`, { method: "PUT", body: JSON.stringify({ value }) }),
+  /** Remove one user-owned secret.
+   *
+   * Args:
+   *   name: Integration credential identifier.
+   *
+   * Returns:
+   *   A promise resolved after removal.
+   */
+  removeCredential: (name: CredentialName) => request<void>(`/credentials/${name}`, { method: "DELETE" }),
+  /** Read the server-confirmed trading environment and availability.
+   *
+   * Returns:
+   *   Current selection and server-side eligibility flags.
+   */
+  tradingEnvironment: () => request<TradingEnvironmentStatus>("/trading/environment"),
+  /** Request a user-owned trading environment change from the backend.
+   *
+   * Args:
+   *   environment: Requested trading environment.
+   *
+   * Returns:
+   *   Server-confirmed selection and availability.
+   */
+  selectTradingEnvironment: (environment: TradingEnvironment) => request<TradingEnvironmentStatus>("/trading/environment", { method: "PUT", body: JSON.stringify({ environment }) }),
   users: () => request<User[]>("/auth/users"),
   createUser: (payload: { email: string; password: string; role: User["role"] }) => request<User>("/auth/users", { method: "POST", body: JSON.stringify(payload) }),
   updateUser: (id: string, payload: { role?: User["role"]; active?: boolean }) => request<User>(`/auth/users/${id}`, { method: "PATCH", body: JSON.stringify(payload) }),
@@ -105,10 +149,15 @@ export const api = {
   addWatchlist: (symbol: string) => request<WatchlistItem>("/watchlist", { method: "POST", body: JSON.stringify({ symbol }) }),
   removeWatchlist: (symbol: string) => request<void>(`/watchlist/${symbol}`, { method: "DELETE" }),
   orders: () => request<Order[]>("/orders"),
-  paperOrderHistory: () => request<PaperOrder[]>("/orders/paper-history"),
-  submitOrder: (payload: object) => request<{ order: Order; risk_approved: boolean; risk_reasons: string[] }>(
+  /** Read broker history for the signed-in user's active Paper or Live account.
+   *
+   * Returns:
+   *   Orders reported by the active connected broker account.
+   */
+  connectedOrderHistory: () => request<ConnectedOrder[]>("/orders/connected-history"),
+  submitOrder: (payload: object, idempotencyKey: string) => request<{ order: Order; risk_approved: boolean; risk_reasons: string[] }>(
     "/orders",
-    { method: "POST", headers: { "Idempotency-Key": crypto.randomUUID() }, body: JSON.stringify(payload) },
+    { method: "POST", headers: { "Idempotency-Key": idempotencyKey }, body: JSON.stringify(payload) },
   ),
   setKillSwitch: (active: boolean) => request<{ active: boolean }>("/risk/kill-switch", {
     method: "PUT", body: JSON.stringify({ active, acknowledgment: "Confirmed in simulation workspace" }),

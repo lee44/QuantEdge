@@ -64,18 +64,22 @@ def evaluate_bot(bot_id: str, strategy: Strategy, context: StrategyContext, lock
         lock.release(f"bot:{bot_id}", owner)
 
 
-async def evaluate_persisted_bots(trading, owner: str = "local-worker") -> None:  # type: ignore[no-untyped-def]
+async def evaluate_persisted_bots(trading, owner: str = "local-worker",
+                                  selected_environment: Callable[[str], str] | None = None) -> None:  # type: ignore[no-untyped-def]
     """Evaluate running bots and submit only through TradingService's risk gate.
 
     Args:
         trading: Active environment's trading service.
         owner: Lock owner for this worker process.
+        selected_environment: Current user environment lookup, when persisted selections are enabled.
     """
     lock = getattr(trading, "bot_lock", None)
     if lock is None:
         lock = InMemoryBotLock()
         trading.bot_lock = lock
     for bot in trading.repository.list_running_bots():
+        if selected_environment is not None and selected_environment(bot.user_id) != trading.environment:
+            continue
         try:
             parameters = json.loads(bot.parameters_json)
             bot_type = parameters.get("bot_type", "DAY_TRADING")
@@ -127,6 +131,9 @@ async def evaluate_persisted_bots(trading, owner: str = "local-worker") -> None:
                 trading.repository.update_bot_heartbeat(bot.id, "WAITING_FREQUENCY")
                 continue
             if proposal is not None:
+                if selected_environment is not None and selected_environment(bot.user_id) != trading.environment:
+                    trading.repository.update_bot_heartbeat(bot.id, "STOPPED_ENVIRONMENT")
+                    continue
                 # Scheduled purchases use today's date so a stale completed bar cannot block a later interval.
                 bar_key = datetime.now(UTC).strftime("%Y%m%d") if bot.strategy_id == "scheduled-investing" else bars[-1].timestamp.strftime("%Y%m%dT%H%M%SZ")
                 order, decision, _duplicate = await trading.submit_order(

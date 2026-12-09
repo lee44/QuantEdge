@@ -27,16 +27,19 @@ type OrderTicketProps = {
  */
 export function OrderTicket({ symbol, onSymbolChange, onSubmitted }: OrderTicketProps) {
   const client = useQueryClient()
+  const account = useQuery({ queryKey: ['account'], queryFn: api.account })
   const [side, setSide] = useState<'BUY' | 'SELL'>('BUY')
   const [quantity, setQuantity] = useState('1')
   const [orderType, setOrderType] = useState<'MARKET' | 'LIMIT'>('MARKET')
   const [limitPrice, setLimitPrice] = useState('')
   const [message, setMessage] = useState<string | null>(null)
+  const [idempotencyKey, setIdempotencyKey] = useState(() => crypto.randomUUID())
   const quote = useQuery({ queryKey: ['quote', symbol], queryFn: () => api.quote(symbol), enabled: symbol.length > 0 })
   const order = useMutation({
-    mutationFn: () => api.submitOrder({ symbol, side, quantity, order_type: orderType, ...(orderType === 'LIMIT' ? { limit_price: limitPrice } : {}) }),
+    mutationFn: () => api.submitOrder({ symbol, side, quantity, order_type: orderType, ...(orderType === 'LIMIT' ? { limit_price: limitPrice } : {}) }, idempotencyKey),
     onSuccess: (result) => {
       setMessage(result.risk_approved ? `Order ${result.order.status.toLowerCase()}.` : result.risk_reasons.join(' · '))
+      if (result.order.status !== 'UNKNOWN') setIdempotencyKey(crypto.randomUUID())
       void client.invalidateQueries({ queryKey: ['account'] })
       void client.invalidateQueries({ queryKey: ['orders'] })
       if (result.risk_approved) onSubmitted?.()
@@ -45,12 +48,13 @@ export function OrderTicket({ symbol, onSymbolChange, onSubmitted }: OrderTicket
   })
   const estimate = Number(quantity || 0) * Number(orderType === 'LIMIT' ? limitPrice : side === 'BUY' ? quote.data?.ask : quote.data?.bid)
   const validLimit = orderType !== 'LIMIT' || (Number.isFinite(Number(limitPrice)) && Number(limitPrice) > 0)
+  const mode = account.data?.trading_mode
 
   return (
     <Card className='lg:row-span-2' aria-labelledby='ticket-title'>
       <CardHeader>
         <SectionHeading
-          eyebrow='SIMULATED EXECUTION'
+          eyebrow={mode === 'LIVE' ? 'LIVE EXECUTION' : mode === 'PAPER' ? 'PAPER EXECUTION' : 'SIMULATED EXECUTION'}
           title='Order ticket'
           titleId='ticket-title'
           action={<span className='rounded-full bg-[#16351f] px-2 py-1 text-xs leading-tight text-[#4ade80]'>Risk online</span>}
@@ -99,10 +103,10 @@ export function OrderTicket({ symbol, onSymbolChange, onSubmitted }: OrderTicket
           <span>Estimated value</span>
           <strong className='text-[#e9f0f7]'>${Number.isFinite(estimate) ? estimate.toLocaleString(undefined, { maximumFractionDigits: 2 }) : '—'}</strong>
         </div>
-        <Button className='mt-4 w-full' variant={side === 'BUY' ? 'default' : 'secondary'} disabled={order.isPending || !quote.data || !validLimit || !(Number(quantity) > 0)} onClick={() => order.mutate()}>
+        <Button className='mt-4 w-full' variant={side === 'BUY' ? 'default' : 'secondary'} disabled={account.isPending || account.isError || order.isPending || !quote.data || !validLimit || !(Number(quantity) > 0)} onClick={() => order.mutate()}>
           {order.isPending ? 'Validating…' : `Review & ${side.toLowerCase()}`}
         </Button>
-        <p className='mt-3 text-xs leading-5 text-[#647587]'>All orders pass centralized risk controls. Simulated fills do not represent market execution.</p>
+        <p className='mt-3 text-xs leading-5 text-[#647587]'>All orders pass centralized risk controls. {mode === 'LIVE' ? 'Live orders can execute using real funds.' : mode === 'PAPER' ? 'Paper orders use your Alpaca paper account.' : 'Simulated fills do not represent market execution.'} Quote source: {quote.data?.source ?? 'unavailable'}.</p>
         {message && (
           <div className='my-2 rounded-md border border-[#38d6c744] bg-[#102421] p-3 text-xs text-[#b9fff7]' role='status'>
             {message}

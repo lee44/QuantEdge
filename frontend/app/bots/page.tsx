@@ -51,11 +51,17 @@ function FieldLabel({ children, description }: { children: React.ReactNode; desc
   )
 }
 
+/** Show bot controls only for environments supported by the backend bot worker.
+ *
+ * Returns:
+ *   Bot fleet and setup controls.
+ */
 export default function BotsPage() {
   const client = useQueryClient()
   const bots = useQuery({ queryKey: ['bots'], queryFn: api.bots })
   const account = useQuery({ queryKey: ['account'], queryFn: api.account })
-  const mode = account.data?.trading_mode?.toUpperCase() === 'PAPER' ? 'paper' : 'simulation'
+  const liveMode = account.data?.trading_mode?.toUpperCase() === 'LIVE'
+  const mode = liveMode ? 'live' : account.data?.trading_mode?.toUpperCase() === 'PAPER' ? 'paper' : 'simulation'
   const [name, setName] = useState('')
   const [symbol, setSymbol] = useState('AAPL')
   const [strategyId, setStrategyId] = useState<BotStrategy>('ema-trend')
@@ -105,6 +111,7 @@ export default function BotsPage() {
           title='Trading bots'
           description='Risk-gated strategy automation. Paper bots submit to Alpaca paper. Bots cannot trade live.'
         />
+        {liveMode && <p className='mb-4 text-sm text-[#a8b7c5]'>Automated bots are unavailable in Live. Manual orders remain available from Orders.</p>}
         {error && <div className='my-2 rounded-md border border-[#fb718566] bg-[#32151d] p-3 text-[#fecdd3]'>{error}</div>}
         <Dialog open={createOpen} onOpenChange={setCreateOpen}>
           <DialogContent>
@@ -260,6 +267,7 @@ export default function BotsPage() {
           <CardHeader className='flex flex-row items-center justify-between gap-3'>
             <SectionHeading eyebrow='BOT FLEET' title={`${bots.data?.length ?? 0} configured bots`} />
             <Button
+              disabled={liveMode || account.isPending || account.isError}
               onClick={() => {
                 setError('')
                 setCreateOpen(true)
@@ -291,7 +299,7 @@ export default function BotsPage() {
                     <span className={bot.status === 'RUNNING' ? 'rounded-full bg-[#16351f] px-2 py-1 text-[#4ade80]' : 'rounded-full bg-[#111b27] px-2 py-1'}>
                       {bot.status}
                     </span>
-                    <Button variant='secondary' size='sm' onClick={() => change.mutate({ id: bot.id, action: bot.status === 'RUNNING' ? 'stop' : 'start' })}>
+                    <Button variant='secondary' size='sm' disabled={liveMode || account.isPending || account.isError} onClick={() => change.mutate({ id: bot.id, action: bot.status === 'RUNNING' ? 'stop' : 'start' })}>
                       {bot.status === 'RUNNING' ? 'Stop' : 'Start'}
                     </Button>
                   </div>

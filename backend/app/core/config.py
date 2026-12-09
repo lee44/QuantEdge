@@ -36,6 +36,7 @@ class Settings(BaseSettings):
     kronos_source_dir: str | None = None
     openai_api_key: SecretStr | None = None
     tauric_api_key: SecretStr | None = None
+    credential_encryption_key: SecretStr | None = None
     tradingagents_openai_model: str = "openai/gpt-4.1"
     tradingagents_ollama_model: str | None = None
     tradingagents_ollama_base_url: str = "http://localhost:11434/v1"
@@ -51,8 +52,11 @@ class Settings(BaseSettings):
         return value
 
     def model_post_init(self, __context: object) -> None:
-        if self.trading_mode == "live" and not self.live_trading_enabled:
-            raise ValueError("TRADING_MODE=live requires LIVE_TRADING_ENABLED=true")
+        """Validate deployment settings without activating connected trading.
+
+        Args:
+            __context: Pydantic initialization context.
+        """
         if self.app_env == "production" and self.trading_mode == "simulation":
             # Production simulation deployments are valid and useful.
             return

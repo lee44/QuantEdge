@@ -63,6 +63,8 @@ Current verification: watchlists are persisted per user with API coverage, histo
 - [x] Proposal-only strategy builder with validated parameters
 - [x] Advisory analysis endpoint and dashboard panel, isolated from execution permissions
 - [x] Optional TradingAgents Python research using OpenAI, Ollama, or LM Studio, with separate Generate Report and View Reports actions, persisted background jobs, and user-scoped history, isolated from order submission; model-server runs pending validation
+- [x] User-scoped encrypted Alpaca market-data and OpenAI research credentials in Settings General, with authenticated status, save, and removal endpoints; persistent backend encryption key required. Source and mocked API verification only; live provider and browser validation pending.
+- [x] Per-user paper and live trading routing: separate encrypted credentials, verified account binding, per-user broker resolution, durable pre-submission intents, uncertain-outcome recovery, cumulative partial-fill accounting, and background reconciliation are implemented. Deterministic broker tests pass; real Alpaca paper/live execution and browser validation remain pending. The backend live gate remains off by default.
 - [x] Optional, on-demand Kronos-base Markets daily and hourly forecasts from Alpaca IEX candles; Today uses completed hourly history and future market-hour timestamps, with chart overlay and forecast panel. Focused backend tests, targeted lint and type checks, and frontend typecheck pass; model runtime and browser validation pending
 - [x] User-scoped notifications
 - [x] Read-only user-scoped audit history UI

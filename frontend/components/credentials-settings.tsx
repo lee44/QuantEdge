@@ -1,0 +1,234 @@
+'use client'
+
+import { useEffect, useState, type FormEvent } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { api, type CredentialName } from '@/lib/api'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Input } from '@/components/ui/input'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+
+const groups: Array<{ title: string; description: string; fields: Array<{ name: CredentialName; label: string; help: string }> }> = [
+  { title: 'Paper trading', description: 'Connects only to your Alpaca paper account when Paper becomes available.', fields: [
+    { name: 'alpaca_paper_api_key', label: 'Alpaca paper API key', help: 'Use a key from your paper account.' },
+    { name: 'alpaca_paper_secret_key', label: 'Alpaca paper secret key', help: 'Use the matching paper secret key.' },
+  ] },
+  { title: 'Live trading', description: 'Live orders use real money. The backend must explicitly enable this mode.', fields: [
+    { name: 'alpaca_live_api_key', label: 'Alpaca live API key', help: 'Use a key from your live account.' },
+    { name: 'alpaca_live_secret_key', label: 'Alpaca live secret key', help: 'Use the matching live secret key.' },
+  ] },
+  { title: 'Research', description: 'OpenAI is optional for TradingAgents reports.', fields: [] },
+  { title: 'Market data', description: 'Used for Alpaca ticker search, charts, Discover, and forecasts.', fields: [] },
+]
+
+type CredentialFieldProps = {
+  name: CredentialName
+  label: string
+  help: string
+  configured: boolean
+  userId: string
+  inputType?: 'password' | 'text'
+  placeholder?: string
+  initialValue?: string
+}
+
+/** Edit one credential without displaying or caching its saved value.
+ *
+ * Args:
+ *   name: Server credential identifier.
+ *   label: Visible input label.
+ *   help: Description of the integration using this secret.
+ *   configured: Whether this user has saved the secret.
+ *   userId: Signed-in user ID used to scope status cache entries.
+ *
+ * Returns:
+ *   A credential editor row.
+ */
+function CredentialField({ name, label, help, configured, userId, inputType = 'password', placeholder, initialValue = '' }: CredentialFieldProps) {
+  const client = useQueryClient()
+  const [value, setValue] = useState(initialValue)
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState('')
+
+  /** Save the entered value and discard it from the form after the request.
+   *
+   * Args:
+   *   event: Credential form submission.
+   *
+   * Returns:
+   *   A promise resolved after the save attempt.
+   */
+  async function save(event: FormEvent<HTMLFormElement>): Promise<void> {
+    event.preventDefault()
+    if (!value.trim()) return
+    setBusy(true)
+    setMessage('')
+    try {
+      await api.saveCredential(name, value.trim())
+      await client.invalidateQueries({ queryKey: ['credentials', userId] })
+      await client.invalidateQueries({ queryKey: ['trading-environment', userId] })
+      setMessage(`${label} saved.`)
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Unable to save credential.')
+    } finally {
+      if (inputType === 'password') setValue('')
+      setBusy(false)
+    }
+  }
+
+  /** Remove this user's saved credential.
+   *
+   * Returns:
+   *   A promise resolved after the removal attempt.
+   */
+  async function remove(): Promise<void> {
+    setBusy(true)
+    setMessage('')
+    try {
+      await api.removeCredential(name)
+      await client.invalidateQueries({ queryKey: ['credentials', userId] })
+      await client.invalidateQueries({ queryKey: ['trading-environment', userId] })
+      setValue('')
+      setMessage(`${label} removed.`)
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Unable to remove credential.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return <div className='py-2 first:pt-0 last:pb-0'>
+    <div className='mb-2 flex flex-wrap items-center justify-between gap-2'>
+      <label className='text-sm font-medium' htmlFor={`credential-${name}`}>{label}</label>
+    </div>
+    <p className='mb-3 text-xs text-[#7f91a5]'>{help}</p>
+    <form className='flex flex-wrap gap-2' onSubmit={save}>
+      <Input id={`credential-${name}`} className='min-w-[220px] flex-1' type={inputType} autoComplete='off' value={value} onChange={(event) => setValue(event.target.value)} placeholder={configured ? '••••••••••••' : placeholder ?? (inputType === 'text' ? 'Enter value' : 'Enter key')} disabled={busy} aria-describedby={`credential-${name}-hint`} />
+      <Button type='submit' disabled={busy || !value.trim()}>{busy ? 'Saving…' : configured ? 'Replace' : 'Save'}</Button>
+      {configured && <Button type='button' variant='outline' disabled={busy} onClick={() => void remove()}>Remove</Button>}
+    </form>
+    <p id={`credential-${name}-hint`} className='sr-only'>Saved values are never displayed here.</p>
+    {message && <p className='mt-2 text-xs text-[#d7e2ec]' role='status'>{message}</p>}
+  </div>
+}
+
+/** Show signed-in user's integration credentials and their configured status.
+ *
+ * Args:
+ *   userId: Signed-in user ID used to scope status cache entries.
+ *
+ * Returns:
+ *   Credential settings card.
+ */
+export function CredentialsSettings({ userId }: { userId: string }) {
+  const client = useQueryClient()
+  const status = useQuery({ queryKey: ['credentials', userId], queryFn: api.credentials })
+  const [marketDataSource, setMarketDataSource] = useState<'paper' | 'live'>(() => {
+    if (typeof window === 'undefined') return 'paper'
+    return window.localStorage.getItem('quantedge-market-data-source') === 'live' ? 'live' : 'paper'
+  })
+  const [researchProvider, setResearchProvider] = useState<'openai' | 'local'>(() => {
+    if (typeof window === 'undefined') return 'openai'
+    return window.localStorage.getItem(`quantedge-research-provider-${userId}`) === 'local' ? 'local' : 'openai'
+  })
+
+  useEffect(() => {
+    if (!status.data || typeof window === 'undefined') return
+    const key = `quantedge-research-provider-${userId}`
+    const saved = window.localStorage.getItem(key)
+    if (!saved && status.data.local_llm_model) setResearchProvider('local')
+  }, [status.data, userId])
+
+  /** Persist the research provider choice for the signed-in user.
+   *
+   * Args:
+   *   value: Research provider family selected in Settings.
+   *
+   * Returns:
+   *   A promise resolved after the selection is stored locally.
+   */
+  async function changeResearchProvider(value: 'openai' | 'local'): Promise<void> {
+    setResearchProvider(value)
+    window.localStorage.setItem(`quantedge-research-provider-${userId}`, value)
+  }
+
+  async function changeMarketDataSource(value: 'paper' | 'live'): Promise<void> {
+    setMarketDataSource(value)
+    window.localStorage.setItem('quantedge-market-data-source', value)
+    await api.saveCredential('alpaca_market_data_source', value)
+    await client.invalidateQueries({ queryKey: ['credentials', userId] })
+  }
+
+  return <Card className='mt-[13px]'>
+    <CardHeader><div><CardTitle>Integration credentials</CardTitle><CardDescription className='mt-1'>These keys belong to your account. Saved values are never shown again.</CardDescription></div></CardHeader>
+    <CardContent>
+      {status.isPending && <p className='text-xs text-[#7f91a5]'>Loading credential status…</p>}
+      {status.isError && <p className='text-xs text-[#fecdd3]' role='alert'>Unable to load credential status. Try reloading Settings.</p>}
+      {status.data && groups.map((group) => <section className='mt-4 rounded-lg border border-[#26384a] bg-[#101b27] p-4 first:mt-0' key={group.title} aria-label={group.title}>
+        <div className='border-b border-[#26384a] pb-3'>
+          <h3 className='text-xs font-semibold uppercase tracking-[0.14em] text-[#d7e2ec]'>{group.title}</h3>
+          <p className='mt-1 text-xs text-[#8fa2b5]'>{group.description}</p>
+        </div>
+        {group.title === 'Market data' && <div className='mt-4 max-w-xs'>
+          <label className='mb-2 block text-sm font-medium' htmlFor='market-data-source'>Use credentials from</label>
+          <Select value={marketDataSource} onValueChange={(value: 'paper' | 'live') => void changeMarketDataSource(value)}>
+            <SelectTrigger id='market-data-source'><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value='paper'>Paper account (default)</SelectItem>
+              <SelectItem value='live'>Live account</SelectItem>
+            </SelectContent>
+          </Select>
+          <p className='mt-2 text-xs text-[#7f91a5]'>Enter the selected account&apos;s keys below. This does not change the trading environment.</p>
+        </div>}
+        {group.title === 'Research' && <div className='mt-4'>
+          <CredentialField
+            name='tauric_api_key'
+            label='Tauric API key'
+            help='Available for Tauric research integrations.'
+            configured={status.data.tauric_api_key}
+            userId={userId}
+          />
+          <div className='max-w-xs mb-3'>
+            <label className='mb-2 block text-sm font-medium' htmlFor='research-provider'>Research model</label>
+            <Select value={researchProvider} onValueChange={(value: 'openai' | 'local') => void changeResearchProvider(value)}>
+              <SelectTrigger id='research-provider'><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value='openai'>OpenAI API</SelectItem>
+                <SelectItem value='local'>Local LLM</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          <div className='mt-1'>
+            {researchProvider === 'openai' && <CredentialField
+              name='openai_api_key'
+              label='OpenAI API key'
+              help='Needed when using OpenAI for TradingAgents research.'
+              configured={status.data.openai_api_key}
+              userId={userId}
+            />}
+            <p className='mb-3 text-xs text-[#7f91a5]'>The local LLM host is configured by the backend for safety and is not entered as a credential here.</p>
+            <CredentialField
+              name='local_llm_model'
+              label='Local LLM model'
+              help='The model identifier installed in Ollama or loaded in LM Studio.'
+              configured={status.data.local_llm_model}
+              userId={userId}
+              inputType='text'
+              placeholder='e.g. llama3.2'
+              initialValue={status.data.local_llm_model_value ?? ''}
+            />
+          </div>
+        </div>}
+        {group.fields.map((field) => {
+          const name = group.title === 'Market data'
+            ? marketDataSource === 'paper'
+              ? field.name === 'alpaca_api_key' ? 'alpaca_paper_api_key' : 'alpaca_paper_secret_key'
+              : field.name === 'alpaca_api_key' ? 'alpaca_live_api_key' : 'alpaca_live_secret_key'
+            : field.name
+          return <CredentialField key={`${marketDataSource}-${field.name}`} {...field} name={name} configured={status.data[name]} userId={userId} />
+        })}
+      </section>)}
+      <p className='mt-4 text-xs text-[#7f91a5]'>Simulation works without these keys. Saving credentials does not switch your trading environment.</p>
+    </CardContent>
+  </Card>
+}

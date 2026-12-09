@@ -59,6 +59,8 @@ def run_research(symbol: str, analysis_date: date, provider: ResearchProvider, u
     user_root = Path.home() / ".quantedge" / "research" / sha256(user_id.encode()).hexdigest()
     user_root.mkdir(parents=True, exist_ok=True)
     environment = os.environ.copy()
+    for name in ("ALPACA_API_KEY", "ALPACA_SECRET_KEY", "ALPACA_PAPER_API_KEY", "ALPACA_PAPER_SECRET_KEY", "ALPACA_LIVE_API_KEY", "ALPACA_LIVE_SECRET_KEY", "CREDENTIAL_ENCRYPTION_KEY"):
+        environment.pop(name, None)
     for name in ("OPENAI_API_KEY", "TAURIC_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "DEEPSEEK_API_KEY", "OPENROUTER_API_KEY", "OPENAI_COMPATIBLE_API_KEY", "TRADINGAGENTS_MODEL_API_KEY"):
         # Empty values prevent TradingAgents' dotenv loader from restoring other provider keys.
         environment[name] = ""

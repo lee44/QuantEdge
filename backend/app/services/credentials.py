@@ -1,0 +1,125 @@
+"""Encrypted, user-scoped integration credentials."""
+
+from __future__ import annotations
+
+from cryptography.fernet import Fernet, InvalidToken
+from sqlalchemy import select
+from sqlalchemy.orm import Session, sessionmaker
+
+from app.database import session_scope
+from app.models import UserCredentialRecord
+
+CREDENTIAL_NAMES = frozenset({
+    "alpaca_api_key", "alpaca_secret_key", "openai_api_key", "tauric_api_key",
+    "alpaca_paper_api_key", "alpaca_paper_secret_key",
+    "alpaca_live_api_key", "alpaca_live_secret_key",
+    "alpaca_market_data_source", "local_llm_host", "local_llm_model",
+})
+
+
+class CredentialUnavailable(Exception):
+    """Raised when stored credentials cannot be used securely."""
+
+
+class CredentialService:
+    """Persist secrets encrypted under an operator-managed Fernet key."""
+
+    def __init__(self, factory: sessionmaker[Session], encryption_key: str | None) -> None:
+        """Set the database factory and encryption key.
+
+        Args:
+            factory: Database session factory.
+            encryption_key: Operator-managed Fernet key or None.
+        """
+        self.factory = factory
+        self.encryption_key = encryption_key
+
+    def _cipher(self) -> Fernet:
+        """Build the cipher only when a secret is read or written.
+
+        Returns:
+            Fernet cipher for the configured encryption key.
+
+        Raises:
+            CredentialUnavailable: The key is absent or invalid.
+        """
+        if not self.encryption_key:
+            raise CredentialUnavailable("Credential encryption is not configured")
+        try:
+            return Fernet(self.encryption_key.encode())
+        except (ValueError, TypeError) as exc:
+            raise CredentialUnavailable("Credential encryption key is invalid") from exc
+
+    def status(self, user_id: str) -> dict[str, bool]:
+        """Return presence flags without decrypting or exposing saved values.
+
+        Args:
+            user_id: Authenticated user identifier.
+
+        Returns:
+            Configured flag for each supported credential.
+        """
+        with session_scope(self.factory) as session:
+            names = set(session.scalars(select(UserCredentialRecord.name).where(UserCredentialRecord.user_id == user_id)))
+        return {name: name in names for name in sorted(CREDENTIAL_NAMES)}
+
+    def get(self, user_id: str, name: str) -> str | None:
+        """Decrypt one credential belonging to the authenticated user.
+
+        Args:
+            user_id: Authenticated user identifier.
+            name: Allowlisted credential name.
+
+        Returns:
+            Secret value or None when unset.
+
+        Raises:
+            CredentialUnavailable: Encryption configuration or ciphertext is unusable.
+        """
+        if name not in CREDENTIAL_NAMES:
+            raise ValueError("Unsupported credential name")
+        with session_scope(self.factory) as session:
+            record = session.scalar(select(UserCredentialRecord).where(UserCredentialRecord.user_id == user_id, UserCredentialRecord.name == name))
+            if record is None:
+                return None
+            ciphertext = record.ciphertext
+        try:
+            return self._cipher().decrypt(ciphertext.encode()).decode()
+        except (InvalidToken, UnicodeDecodeError) as exc:
+            raise CredentialUnavailable("Stored credential cannot be decrypted") from exc
+
+    def put(self, user_id: str, name: str, value: str) -> None:
+        """Encrypt and replace one user's credential.
+
+        Args:
+            user_id: Authenticated user identifier.
+            name: Allowlisted credential name.
+            value: New nonempty secret value.
+        """
+        if name not in CREDENTIAL_NAMES:
+            raise ValueError("Unsupported credential name")
+        if not value or not value.strip():
+            raise ValueError("Credential value cannot be empty")
+        if len(value) > 4096:
+            raise ValueError("Credential value must be 4096 characters or fewer")
+        ciphertext = self._cipher().encrypt(value.encode()).decode()
+        with session_scope(self.factory) as session:
+            record = session.scalar(select(UserCredentialRecord).where(UserCredentialRecord.user_id == user_id, UserCredentialRecord.name == name))
+            if record is None:
+                session.add(UserCredentialRecord(user_id=user_id, name=name, ciphertext=ciphertext))
+            else:
+                record.ciphertext = ciphertext
+
+    def delete(self, user_id: str, name: str) -> None:
+        """Remove one user's stored credential.
+
+        Args:
+            user_id: Authenticated user identifier.
+            name: Allowlisted credential name.
+        """
+        if name not in CREDENTIAL_NAMES:
+            raise ValueError("Unsupported credential name")
+        with session_scope(self.factory) as session:
+            record = session.scalar(select(UserCredentialRecord).where(UserCredentialRecord.user_id == user_id, UserCredentialRecord.name == name))
+            if record is not None:
+                session.delete(record)

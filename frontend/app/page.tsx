@@ -7,6 +7,11 @@ import { Phase5Activity } from '@/components/phase5-activity'
 import { api } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 const money = (value?: string) => (value ? Number(value).toLocaleString('en-US', { style: 'currency', currency: 'USD' }) : '—')
+/** Render the signed-in user's overview.
+ *
+ * Returns:
+ *   Overview page within the application shell.
+ */
 export default function OverviewPage() {
   return (
     <AppShell>
@@ -14,14 +19,19 @@ export default function OverviewPage() {
     </AppShell>
   )
 }
+/** Show activity and account data for the server-selected environment.
+ *
+ * Returns:
+ *   Trading overview content.
+ */
 function Overview() {
   const client = useQueryClient()
   const account = useQuery({ queryKey: ['account'], queryFn: api.account, refetchInterval: 5_000 })
   const orders = useQuery({ queryKey: ['orders'], queryFn: api.orders, refetchInterval: 5_000 })
   const kill = useMutation({ mutationFn: api.setKillSwitch, onSuccess: () => void client.invalidateQueries() })
   const pnl = (account.data?.positions ?? []).reduce((sum, position) => sum + Number(position.unrealized_pl), 0)
-  const isPaper = account.data?.trading_mode === 'PAPER'
-  const environmentLabel = isPaper ? 'paper trading' : 'simulation'
+  const mode = account.data?.trading_mode
+  const environmentLabel = mode === 'LIVE' ? 'live trading' : mode === 'PAPER' ? 'paper trading' : 'simulation'
   if (account.isPending || orders.isPending) return <PageSkeleton />
   return (
     <div className='mx-auto max-w-[1500px] space-y-[13px] p-4 md:p-[34px]'>
@@ -38,17 +48,17 @@ function Overview() {
       <div className='flex items-center gap-3 rounded-[10px] border border-[#38d6c733] bg-[#0b1b1b] px-4 py-3'>
         <ShieldCheck className='size-5 shrink-0 text-[#38d6c7]' />
         <div>
-          <strong className='block'>{isPaper ? 'Alpaca paper trading environment' : 'Safe simulation environment'}</strong>
-          <span className='text-xs text-[#7f91a5]'>{isPaper ? 'Orders use paper credentials and no real funds.' : 'No real funds or brokerage credentials are in use.'}</span>
+          <strong className='block'>{mode === 'LIVE' ? 'Alpaca live trading environment' : mode === 'PAPER' ? 'Alpaca paper trading environment' : 'Safe simulation environment'}</strong>
+          <span className='text-xs text-[#7f91a5]'>{mode === 'LIVE' ? 'Orders use your Alpaca live account and real funds.' : mode === 'PAPER' ? 'Orders use paper credentials and no real funds.' : 'No real funds or brokerage credentials are in use.'}</span>
         </div>
-        <span className='ml-auto hidden text-xs tracking-[1px] text-[#38d6c7] md:inline'>{isPaper ? 'PAPER DATA' : 'SIMULATED DATA'}</span>
+        <span className='ml-auto hidden text-xs tracking-[1px] text-[#38d6c7] md:inline'>{mode === 'LIVE' ? 'LIVE ACCOUNT' : mode === 'PAPER' ? 'PAPER ACCOUNT' : 'SIMULATED ACCOUNT'}</span>
       </div>
       {account.isError && <div className='rounded-md border border-[#fb718566] bg-[#32151d] p-3 text-[#fecdd3]'>The API is unavailable. Start the backend and retry.</div>}
       <div className='grid grid-cols-2 gap-[13px]'>
         <article className='rounded-[10px] border border-[#1d2a38] bg-gradient-to-br from-[#0d141d] to-[#0b1119] p-4 md:p-[18px]'>
           <span className='block text-xs text-[#7f91a5]'>Account equity</span>
           <strong className='my-2 block text-lg md:text-2xl'>{money(account.data?.equity)}</strong>
-          <small className='text-xs text-[#7f91a5]'>{isPaper ? 'Paper account balance' : 'Simulated balance'}</small>
+          <small className='text-xs text-[#7f91a5]'>{mode === 'LIVE' ? 'Live account balance' : mode === 'PAPER' ? 'Paper account balance' : 'Simulated balance'}</small>
         </article>
         <article className='rounded-[10px] border border-[#1d2a38] bg-gradient-to-br from-[#0d141d] to-[#0b1119] p-4 md:p-[18px]'>
           <span className='block text-xs text-[#7f91a5]'>Buying power</span>

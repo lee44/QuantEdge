@@ -6,7 +6,9 @@ import json
 from unittest.mock import patch
 
 import pytest
+from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
+from pydantic import SecretStr
 
 from app.main import app, settings
 from app.services import kronos_forecast
@@ -173,8 +175,7 @@ def test_forecast_endpoint_requires_auth_and_reports_missing_model(tmp_path, mon
     monkeypatch.setattr(settings, "database_url", f"sqlite:///{(tmp_path / 'forecast.db').as_posix()}")
     monkeypatch.setattr(settings, "trading_mode", "simulation")
     monkeypatch.setattr(settings, "redis_url", None)
-    monkeypatch.setattr(settings, "alpaca_api_key", "test-key")
-    monkeypatch.setattr(settings, "alpaca_secret_key", "test-secret")
+    monkeypatch.setattr(settings, "credential_encryption_key", SecretStr(Fernet.generate_key().decode()))
     monkeypatch.setattr(settings, "kronos_source_dir", None)
     from app.api import router as route_module
 
@@ -186,6 +187,9 @@ def test_forecast_endpoint_requires_auth_and_reports_missing_model(tmp_path, mon
         credentials = {"email": "forecast@example.com", "password": "correct-horse-battery-staple"}
         assert client.post("/api/v1/auth/bootstrap", json=credentials).status_code == 201
         assert client.post("/api/v1/auth/login", json=credentials).status_code == 200
+        client.headers["X-CSRF-Token"] = client.cookies["qe_csrf"]
+        assert client.put("/api/v1/credentials/alpaca_api_key", json={"value": "test-key"}).status_code == 200
+        assert client.put("/api/v1/credentials/alpaca_secret_key", json={"value": "test-secret"}).status_code == 200
         assert client.get(path + "?steps=31").status_code == 422
         assert client.get(path + "?steps=30").status_code == 503
         response = client.get(path)
@@ -214,8 +218,7 @@ def test_hourly_forecast_uses_intraday_history_and_future_timestamps(tmp_path, m
     monkeypatch.setattr(settings, "database_url", f"sqlite:///{(tmp_path / 'hourly-forecast.db').as_posix()}")
     monkeypatch.setattr(settings, "trading_mode", "simulation")
     monkeypatch.setattr(settings, "redis_url", None)
-    monkeypatch.setattr(settings, "alpaca_api_key", "test-key")
-    monkeypatch.setattr(settings, "alpaca_secret_key", "test-secret")
+    monkeypatch.setattr(settings, "credential_encryption_key", SecretStr(Fernet.generate_key().decode()))
     monkeypatch.setattr(settings, "kronos_source_dir", "configured")
     end = datetime.now(UTC).replace(minute=30, second=0, microsecond=0) - timedelta(hours=1)
     history = [
@@ -277,6 +280,9 @@ def test_hourly_forecast_uses_intraday_history_and_future_timestamps(tmp_path, m
         credentials = {"email": "hourly@example.com", "password": "correct-horse-battery-staple"}
         assert client.post("/api/v1/auth/bootstrap", json=credentials).status_code == 201
         assert client.post("/api/v1/auth/login", json=credentials).status_code == 200
+        client.headers["X-CSRF-Token"] = client.cookies["qe_csrf"]
+        assert client.put("/api/v1/credentials/alpaca_api_key", json={"value": "test-key"}).status_code == 200
+        assert client.put("/api/v1/credentials/alpaca_secret_key", json={"value": "test-secret"}).status_code == 200
         response = client.get(path)
         assert response.status_code == 200
         assert response.json()["interval"] == "1h"
