@@ -56,18 +56,59 @@ export type DiscoverPriceRow = { symbol: string; price: number; change_percent: 
 export type DiscoverNewsRow = { symbol: string; article_count: number; reason: string; as_of: string; articles: Array<{ headline: string; url: string; source: string; published_at: string }> };
 export type DiscoverResults = { source: 'ALPACA'; as_of: string; rising_today: DiscoverPriceRow[]; upward_trend: DiscoverPriceRow[]; in_news: DiscoverNewsRow[]; errors: { rising_today?: string; upward_trend?: string; in_news?: string } };
 export type Bot = { id: string; name: string; strategy_id: string; bot_type: 'DAY_TRADING' | 'LONG_TERM'; symbol: string; parameters: { fast_period: number; slow_period: number; quantity: string; drop_percent?: string; investment_amount?: string; frequency_count?: number; frequency_unit?: 'hours' | 'days' | 'weeks' | 'months' }; environment: string; status: string; last_state: string | null; last_error: string | null; last_heartbeat_at: string | null; created_at: string; updated_at: string };
-export type SimulationSummary = { id: string; name: string; strategy_id: string; created_at: string; dataset_path: string; configuration_count: number; start_date?: string | null; end_date?: string | null };
+export type SimulationStatus = 'QUEUED' | 'RUNNING' | 'SUCCEEDED' | 'FAILED';
+export type SimulationProgress = { percent: number; stage?: string | null; message?: string | null };
+export type SimulationSummary = { id: string; name: string; strategy_id: string; created_at: string; dataset_path: string; configuration_count: number; start_date?: string | null; end_date?: string | null; status?: SimulationStatus; progress?: SimulationProgress | null; error?: string | null; job_id?: string | null };
 export type SimulationParameters = Record<string, unknown>;
+export type SimulationValidation = {
+  method: 'holdout' | 'walk_forward';
+  test_fraction: number;
+  train_fraction?: number;
+  test_window?: number;
+  step_size?: number;
+};
+export type SimulationCosts = { commission: string; slippage_bps: string; assumptions?: string | null };
 export type SimulationRequest = {
   strategy_id: string;
   timeframe: 'intraday' | 'daily';
   name?: string;
   symbols: string[];
   parameters: SimulationParameters;
+  quantity?: string;
+  initial_cash?: string;
+  slippage_bps?: string;
+  commission?: string;
+  liquidate_at_end?: boolean;
+  validation_mode?: 'holdout' | 'walk_forward';
+  benchmark_symbol?: string | null;
+  costs?: SimulationCosts;
+  validation?: SimulationValidation;
   start_date?: string;
   end_date?: string;
   [key: string]: unknown;
 };
+export type SimulationJob = {
+  job_id: string;
+  simulation_id?: string | null;
+  name?: string | null;
+  strategy_id: string;
+  status: SimulationStatus;
+  progress?: SimulationProgress | null;
+  error?: string | null;
+  result?: SimulationRun | null;
+};
+export type SimulationResult = {
+  fast_period?: number;
+  slow_period?: number;
+  parameters?: Record<string, unknown>;
+  metrics: Record<string, string>;
+  training_metrics?: Record<string, string>;
+  benchmark_metrics?: Record<string, string>;
+  risk_metrics?: Record<string, string>;
+  comparison?: Record<string, string>;
+  trades: Array<{ side: string; quantity: string; price: string; timestamp: string; reason: string }>;
+};
+export type SimulationRun = { id: string; name: string; strategy_id: string; results: SimulationResult[]; configuration?: Record<string, unknown>; costs?: SimulationCosts; validation?: SimulationValidation };
 export type ResearchProvider = 'openai' | 'ollama' | 'lm_studio';
 export type ResearchReport = { symbol: string; analysis_date: string; generated_at: string; rating: string; verdict: 'Buy' | 'Hold' | 'Sell' | "Don't Buy" | null; provider: ResearchProvider; data_source: string; model: string; sections: Record<string, string>; position_context?: { positions: Array<{ ticker: string; quantity: string; average_price: string }>; unrealized_pl: string; quote_source: string; captured_at: string } | null; disclaimer: string };
 export type ResearchJob = { id: string; symbol: string; analysis_date: string; provider: ResearchProvider; scope: 'markets' | 'portfolio'; status: 'QUEUED' | 'RUNNING' | 'SUCCEEDED' | 'FAILED'; error: string | null; created_at: string; updated_at: string; report?: ResearchReport };
@@ -186,9 +227,10 @@ export const api = {
   createBot: (payload: object) => request<Bot>("/bots", { method: "POST", body: JSON.stringify(payload) }),
   changeBot: (id: string, action: "start" | "stop") => request<Bot>(`/bots/${id}/${action}`, { method: "POST" }),
   simulations: (offset = 0, limit = 50) => request<SimulationSummary[]>(`/simulations?offset=${offset}&limit=${limit}`),
-  runSimulation: (payload: SimulationRequest) => request<{ id: string; name: string; strategy_id: string; results: Array<{ fast_period: number; slow_period: number; metrics: Record<string, string>; trades: Array<{ side: string; quantity: string; price: string; timestamp: string; reason: string }> }>; [key: string]: unknown }>("/simulations/ema", {
+  runSimulation: (payload: SimulationRequest) => request<SimulationJob | SimulationRun>("/simulations/ema", {
     method: "POST", body: JSON.stringify(payload),
   }),
+  simulationJob: (jobId: string) => request<SimulationJob>(`/simulations/jobs/${encodeURIComponent(jobId)}`),
   simulation: (id: string) => request<object>(`/simulations/${id}`),
   deleteSimulation: (id: string) => request<void>(`/simulations/${id}`, { method: "DELETE" }),
 };

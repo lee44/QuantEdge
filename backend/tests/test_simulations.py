@@ -7,6 +7,7 @@ from fastapi import Request
 from sqlalchemy.dialects.sqlite import dialect as sqlite_dialect
 
 from app.api.simulations import list_simulations
+from app.api import simulations
 from app.services.auth import AuthenticatedUser
 
 
@@ -32,6 +33,9 @@ async def _list_simulations_with_mocked_session(
             "historical.parquet",
             '{"request": {"start_date": "2024-01-01", "end_date": "2024-01-31"}}',
             '[{"fast_period": 2, "slow_period": 5, "quantity": "1"}]',
+            "SUCCEEDED",
+            100,
+            None,
         )
     ]
     session_factory = MagicMock()
@@ -78,4 +82,20 @@ def test_simulation_history_keeps_backward_compatible_summary_shape() -> None:
         "configuration_count",
         "start_date",
         "end_date",
+        "status",
+        "progress",
+        "error",
     }
+
+
+def test_async_simulation_job_api_exposes_post_and_poll_routes() -> None:
+    """The async contract includes a job polling route alongside submission.
+
+    The frontend contract uses ``POST /simulations/ema`` to obtain a job ID and
+    ``GET /simulations/jobs/{job_id}`` to read QUEUED/RUNNING/SUCCEEDED/FAILED
+    state. This test intentionally fails until the backend route is present.
+    """
+    routes = {(route.path, frozenset(route.methods or ())) for route in simulations.router.routes}
+
+    assert ("/simulations/ema", frozenset({"POST"})) in routes
+    assert ("/simulations/jobs/{job_id}", frozenset({"GET"})) in routes

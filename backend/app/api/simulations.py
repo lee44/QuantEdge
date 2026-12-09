@@ -16,10 +16,12 @@ from app.backtesting.sweep import (
     rule_parameter_grid,
     run_ema_sweep,
     run_rule_based_sweep,
+    run_walk_forward_sweep,
 )
+from app.backtesting.metrics import calculate_metrics
 from app.models import SimulationExperimentRecord
 from app.services.auth import AuthenticatedUser
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
@@ -44,6 +46,13 @@ class SimulationRequest(BaseModel):
     quantity: Decimal = Field(default=Decimal("1"), gt=0)
     initial_cash: Decimal = Field(default=Decimal("100000"), gt=0)
     test_fraction: Decimal = Field(default=Decimal("0.3"), gt=0, lt=1)
+    slippage_bps: Decimal = Field(default=Decimal("5"), ge=0, le=1000)
+    commission: Decimal = Field(default=Decimal("0"), ge=0)
+    liquidate_at_end: bool = True
+    validation_mode: str = Field(default="holdout", pattern="^(holdout|walk_forward)$")
+    benchmark_symbol: str | None = None
+    costs: dict[str, object] = Field(default_factory=dict)
+    validation: dict[str, object] = Field(default_factory=dict)
     start_date: date | None = None
     end_date: date | None = None
 
@@ -54,12 +63,13 @@ class SimulationRequest(BaseModel):
         return start, end
 
 
-def serialize(item: object, training_item: object | None = None) -> dict[str, object]:
+def serialize(item: object, training_item: object | None = None, benchmark_metrics: dict[str, str] | None = None) -> dict[str, object]:
     """Serialize one sweep result without converting Decimal values to floats.
 
     Args:
         item: EMA or rule-strategy sweep result.
         training_item: Optional matching training result for held-out output.
+        benchmark_metrics: Optional buy-and-hold metrics for the same window.
 
     Returns:
         JSON-compatible result fields, including strategy-specific parameters.
@@ -75,10 +85,14 @@ def serialize(item: object, training_item: object | None = None) -> dict[str, ob
         "metrics": {key: str(value) for key, value in asdict(metrics).items()},
         "equity_curve": [str(value) for value in result.equity_curve],
         "trades": [{**asdict(trade), "side": trade.side.value, "quantity": str(trade.quantity), "price": str(trade.price), "timestamp": str(trade.timestamp)} for trade in result.trades],
+        "realized_trades": [{key: str(value) if isinstance(value, Decimal) else value for key, value in asdict(trade).items()} for trade in result.realized_trades],
+        "metadata": {key: str(value) if isinstance(value, Decimal) else value for key, value in result.metadata.items()},
     }
     if training_item is not None:
         training_metrics = training_item.backtest.metrics  # type: ignore[attr-defined]
         serialized["training_metrics"] = {key: str(value) for key, value in asdict(training_metrics).items()}
+    if benchmark_metrics is not None:
+        serialized["benchmark_metrics"] = benchmark_metrics
     return serialized
 
 
@@ -154,65 +168,68 @@ def _configuration_key(parameters: EmaParameters | RuleParameters) -> tuple[obje
     return (parameters.fast_period, parameters.slow_period, parameters.quantity)
 
 
-@router.post("/ema")
-async def run_simulation(payload: SimulationRequest, request: Request, user: AuthenticatedUser = Depends(current_user)) -> dict[str, object]:
-    """Run and persist one deterministic historical simulation study.
+def _validate_strategy(payload: SimulationRequest) -> None:
+    """Reject guarded or unknown simulation strategies before creating a job.
 
     Args:
-        payload: Strategy-specific simulation contract.
-        request: FastAPI request containing settings and database state.
-        user: Authenticated owner of the saved simulation.
-
-    Returns:
-        Persisted simulation metadata, request configuration, and held-out results.
+        payload: Validated simulation request.
 
     Raises:
-        HTTPException: If the strategy is guarded, data is unavailable, or the
-            request cannot produce a valid deterministic simulation.
+        HTTPException: If the selected strategy is unavailable.
     """
+    supported = {"ema-trend", "sma-crossover", "rsi-reversion", "macd-trend", "bollinger-reversion", "momentum", "breakout", "volume-confirmed", "atr-volatility", "pairs-spread"}
     if payload.strategy_id == "ml-extension":
-        raise HTTPException(
-            status_code=422,
-            detail="The machine-learning extension is visible for planning but is not runnable until a validated out-of-sample model is configured.",
-        )
-    if payload.strategy_id != "ema-trend" and payload.strategy_id not in {
-        "sma-crossover",
-        "rsi-reversion",
-        "macd-trend",
-        "bollinger-reversion",
-        "momentum",
-        "breakout",
-        "volume-confirmed",
-        "atr-volatility",
-        "pairs-spread",
-    }:
-        raise HTTPException(
-            status_code=422,
-            detail=f"Simulation strategy '{payload.strategy_id}' is not supported by the backtest engine.",
-        )
-    settings = request.app.state.settings
-    if not settings.huggingface_market_data_path:
-        raise HTTPException(status_code=503, detail="Configure HUGGINGFACE_MARKET_DATA_PATH first")
-    try:
-        start, end = payload.date_range
-        series = load_parquet_series(settings.huggingface_market_data_path, payload.symbols, start=start, end=end, timeframe=payload.timeframe)
-        request_values = _rule_request_values(payload)
-        if payload.strategy_id == "ema-trend":
-            fast_periods = request_values.get("fast_periods", payload.fast_periods)
-            slow_periods = request_values.get("slow_periods", payload.slow_periods)
-            if not isinstance(fast_periods, list) or not isinstance(slow_periods, list) or not fast_periods or not slow_periods:
-                raise ValueError("EMA requests require non-empty fast_periods and slow_periods")
-            parameters: tuple[EmaParameters, ...] | tuple[RuleParameters, ...] = ema_parameter_grid(fast_periods, slow_periods, payload.quantity)
-            results = run_ema_sweep(series, parameters, BacktestConfig(initial_cash=payload.initial_cash), payload.test_fraction)
-        else:
-            parameters = rule_parameter_grid(payload.strategy_id, request_values)
-            if payload.strategy_id == "pairs-spread" and len(series) != 2:
-                raise ValueError("pairs-spread requires exactly two symbols")
-            results = run_rule_based_sweep(series, parameters, BacktestConfig(initial_cash=payload.initial_cash), payload.test_fraction)
+        raise HTTPException(status_code=422, detail="The machine-learning extension is visible for planning but is not runnable until a validated out-of-sample model is configured.")
+    if payload.strategy_id not in supported:
+        raise HTTPException(status_code=422, detail=f"Simulation strategy '{payload.strategy_id}' is not supported by the backtest engine.")
+
+
+def _execute_simulation(
+    payload: SimulationRequest,
+    dataset_path: str,
+) -> tuple[dict[str, object], list[dict[str, object]], tuple[EmaParameters, ...] | tuple[RuleParameters, ...]]:
+    """Execute a simulation request without HTTP or persistence concerns.
+
+    Args:
+        payload: Validated simulation request.
+        dataset_path: Historical parquet archive path.
+
+    Returns:
+        Dataset metadata, serialized results, and tested parameter configurations.
+
+    Raises:
+        ValueError: If the request cannot produce a valid deterministic simulation.
+    """
+    start, end = payload.date_range
+    cost_values = payload.costs
+    slippage_bps = Decimal(str(cost_values.get("slippage_bps", payload.slippage_bps)))
+    commission = Decimal(str(cost_values.get("commission", payload.commission)))
+    validation_values = payload.validation
+    test_fraction = Decimal(str(validation_values.get("test_fraction", payload.test_fraction)))
+    validation_method = str(validation_values.get("method", payload.validation_mode))
+    benchmark_series = load_parquet_series(dataset_path, [payload.benchmark_symbol], start=start, end=end, timeframe=payload.timeframe) if payload.benchmark_symbol else {}
+    series = load_parquet_series(dataset_path, payload.symbols, start=start, end=end, timeframe=payload.timeframe)
+    request_values = _rule_request_values(payload)
+    if payload.strategy_id == "ema-trend":
+        fast_periods = request_values.get("fast_periods", payload.fast_periods)
+        slow_periods = request_values.get("slow_periods", payload.slow_periods)
+        if not isinstance(fast_periods, list) or not isinstance(slow_periods, list) or not fast_periods or not slow_periods:
+            raise ValueError("EMA requests require non-empty fast_periods and slow_periods")
+        parameters: tuple[EmaParameters, ...] | tuple[RuleParameters, ...] = ema_parameter_grid(fast_periods, slow_periods, payload.quantity)
         if len(parameters) > 100:
             raise ValueError("parameter grid may contain at most 100 combinations")
-    except (RuntimeError, ValueError, FileNotFoundError) as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+        config = BacktestConfig(initial_cash=payload.initial_cash, slippage_bps=slippage_bps, commission=commission, liquidate_at_end=payload.liquidate_at_end, timeframe=payload.timeframe)
+        train_bars = int(validation_values.get("train_window", validation_values.get("train_bars", int(min(len(bars) for bars in series.values()) * Decimal(str(validation_values.get("train_fraction", "0.6")))))))
+        results = run_walk_forward_sweep(series, parameters, config, train_bars, int(validation_values.get("test_window", 20)), int(validation_values.get("step_size", validation_values.get("test_window", 20)))) if validation_method == "walk_forward" else run_ema_sweep(series, parameters, config, test_fraction)
+    else:
+        parameters = rule_parameter_grid(payload.strategy_id, request_values)
+        if len(parameters) > 100:
+            raise ValueError("parameter grid may contain at most 100 combinations")
+        if payload.strategy_id == "pairs-spread" and len(series) != 2:
+            raise ValueError("pairs-spread requires exactly two symbols")
+        config = BacktestConfig(initial_cash=payload.initial_cash, slippage_bps=slippage_bps, commission=commission, liquidate_at_end=payload.liquidate_at_end, timeframe=payload.timeframe)
+        train_bars = int(validation_values.get("train_window", validation_values.get("train_bars", int(min(len(bars) for bars in series.values()) * Decimal(str(validation_values.get("train_fraction", "0.6")))))))
+        results = run_walk_forward_sweep(series, parameters, config, train_bars, int(validation_values.get("test_window", 20)), int(validation_values.get("step_size", validation_values.get("test_window", 20)))) if validation_method == "walk_forward" else run_rule_based_sweep(series, parameters, config, test_fraction)
     training_by_parameters = {
         _configuration_key(item.parameters): item
         for item in results
@@ -220,32 +237,94 @@ async def run_simulation(payload: SimulationRequest, request: Request, user: Aut
     }
     held_out = sorted(
         (item for item in results if item.test),
-        key=lambda item: training_by_parameters[_configuration_key(item.parameters)].backtest.metrics.sharpe_ratio,
+        key=lambda item: training_by_parameters.get(_configuration_key(item.parameters), item).backtest.metrics.sharpe_ratio,
         reverse=True,
     )
     payload_json = {"symbols": sorted(series), "bar_counts": {symbol: len(bars) for symbol, bars in series.items()}, "request": payload.model_dump(mode="json")}
+    benchmark_symbol = payload.benchmark_symbol.upper() if payload.benchmark_symbol else None
+    benchmark_metrics: dict[str, str] | None = None
+    if benchmark_symbol and benchmark_symbol in benchmark_series and held_out:
+        bars = benchmark_series[benchmark_symbol]
+        initial_equity = held_out[0].backtest.equity_curve[0]
+        benchmark_metrics = {
+            key: str(value)
+            for key, value in asdict(calculate_metrics(
+                [initial_equity, initial_equity * bars[-1].close / bars[0].close],
+                0,
+                0,
+                held_out[0].backtest.metrics.periods_per_year if held_out else 252,
+            )).items()
+        }
     result_json = [
-        serialize(
-            item,
-            training_by_parameters[_configuration_key(item.parameters)],
-        )
+        serialize(item, training_by_parameters.get(_configuration_key(item.parameters)), benchmark_metrics)
         for item in held_out
     ]
+    return payload_json, result_json, parameters
+
+
+def _run_simulation_job(session_factory: object, record_id: str, payload_json: dict[str, object], dataset_path: str) -> None:
+    """Run a queued simulation and persist lifecycle state and results.
+
+    Args:
+        session_factory: SQLAlchemy session factory used by the application.
+        record_id: Simulation record being executed.
+        payload_json: JSON-compatible request payload.
+        dataset_path: Historical parquet archive path.
+    """
+    now = datetime.now(UTC)
+    with session_factory.begin() as session:  # type: ignore[union-attr]
+        record = session.get(SimulationExperimentRecord, record_id)
+        if record is None:
+            return
+        record.status, record.progress, record.started_at = "RUNNING", 5, now
+    try:
+        payload = SimulationRequest.model_validate(payload_json)
+        payload_data, result_json, parameters = _execute_simulation(payload, dataset_path)
+        with session_factory.begin() as session:  # type: ignore[union-attr]
+            record = session.get(SimulationExperimentRecord, record_id)
+            if record is not None:
+                record.symbols_json = json.dumps(payload_data)
+                record.parameters_json = json.dumps([serialize_parameters(item) for item in parameters])
+                record.results_json = json.dumps(result_json, default=str)
+                record.status, record.progress, record.finished_at = "SUCCEEDED", 100, datetime.now(UTC)
+    except Exception as exc:
+        with session_factory.begin() as session:  # type: ignore[union-attr]
+            record = session.get(SimulationExperimentRecord, record_id)
+            if record is not None:
+                record.status, record.progress, record.error, record.finished_at = "FAILED", 100, str(exc), datetime.now(UTC)
+
+
+@router.post("/ema", status_code=status.HTTP_202_ACCEPTED)
+async def run_simulation(payload: SimulationRequest, request: Request, background_tasks: BackgroundTasks, user: AuthenticatedUser = Depends(current_user)) -> dict[str, object]:
+    """Queue a deterministic historical simulation study.
+
+    Args:
+        payload: Strategy-specific simulation contract.
+        request: FastAPI request containing settings and database state.
+        background_tasks: FastAPI task runner for the simulation job.
+        user: Authenticated owner of the saved simulation.
+
+    Returns:
+        Persisted queued job metadata for polling.
+    """
+    _validate_strategy(payload)
+    settings = request.app.state.settings
+    if not settings.huggingface_market_data_path:
+        raise HTTPException(status_code=503, detail="Configure HUGGINGFACE_MARKET_DATA_PATH first")
     simulation_name = payload.name.strip() if payload.name and payload.name.strip() else f"{payload.strategy_id} study {secrets.token_hex(3).upper()}"
+    payload_json = payload.model_dump(mode="json")
     with request.app.state.session_factory.begin() as session:
         record = SimulationExperimentRecord(
-            user_id=user.id,
-            name=simulation_name,
-            strategy_id=payload.strategy_id,
-            symbols_json=json.dumps(payload_json),
-            parameters_json=json.dumps([serialize_parameters(item) for item in parameters]),
-            results_json=json.dumps(result_json),
-            dataset_path=str(settings.huggingface_market_data_path),
+            user_id=user.id, name=simulation_name, strategy_id=payload.strategy_id,
+            symbols_json=json.dumps({"symbols": [symbol.upper() for symbol in payload.symbols], "request": payload_json}),
+            parameters_json="[]", results_json="[]", dataset_path=str(settings.huggingface_market_data_path),
+            request_json=json.dumps(payload_json), status="QUEUED", progress=0,
         )
         session.add(record)
         session.flush()
         experiment_id = record.id
-    return {"id": experiment_id, "name": simulation_name, "strategy_id": payload.strategy_id, **payload_json, "results": result_json}
+    background_tasks.add_task(_run_simulation_job, request.app.state.session_factory, experiment_id, payload_json, str(settings.huggingface_market_data_path))
+    return {"job_id": experiment_id, "simulation_id": experiment_id, "name": simulation_name, "strategy_id": payload.strategy_id, "status": "QUEUED", "progress": {"percent": 0, "stage": "Queued"}}
 
 
 @router.get("")
@@ -276,6 +355,9 @@ async def list_simulations(
                 SimulationExperimentRecord.dataset_path,
                 SimulationExperimentRecord.symbols_json,
                 SimulationExperimentRecord.parameters_json,
+                SimulationExperimentRecord.status,
+                SimulationExperimentRecord.progress,
+                SimulationExperimentRecord.error,
             )
             .where(SimulationExperimentRecord.user_id == user.id)
             .order_by(SimulationExperimentRecord.created_at.desc())
@@ -284,7 +366,7 @@ async def list_simulations(
         ).all()
         summaries = []
         for row in rows:
-            experiment_id, name, strategy_id, created_at, dataset_path, symbols_json, parameters_json = row
+            experiment_id, name, strategy_id, created_at, dataset_path, symbols_json, parameters_json, job_status, progress, error = row
             configuration = json.loads(symbols_json)
             run_request = configuration.get("request", {})
             summaries.append(
@@ -297,6 +379,9 @@ async def list_simulations(
                     "configuration_count": len(json.loads(parameters_json)),
                     "start_date": run_request.get("start_date"),
                     "end_date": run_request.get("end_date"),
+                    "status": job_status,
+                    "progress": {"percent": progress, "stage": job_status.title()},
+                    "error": error,
                 }
             )
         return summaries
@@ -314,9 +399,45 @@ async def get_simulation(experiment_id: str, request: Request, user: Authenticat
             "strategy_id": row.strategy_id,
             "created_at": row.created_at,
             "dataset_path": row.dataset_path,
+            "status": row.status,
+            "progress": row.progress,
+            "error": row.error,
+            "started_at": row.started_at,
+            "finished_at": row.finished_at,
             "configuration": json.loads(row.symbols_json),
             "parameters": json.loads(row.parameters_json),
             "results": json.loads(row.results_json),
+        }
+
+
+@router.get("/jobs/{job_id}")
+async def get_simulation_job(job_id: str, request: Request, user: AuthenticatedUser = Depends(current_user)) -> dict[str, object]:
+    """Return a simulation job status and completed result when available.
+
+    Args:
+        job_id: Persisted simulation identifier used as the job identifier.
+        request: FastAPI request containing the application session factory.
+        user: Authenticated owner of the job.
+
+    Returns:
+        Job lifecycle status, progress, error, and optional completed result.
+    """
+    with request.app.state.session_factory() as session:
+        row = session.scalar(select(SimulationExperimentRecord).where(SimulationExperimentRecord.id == job_id, SimulationExperimentRecord.user_id == user.id))
+        if row is None:
+            raise HTTPException(status_code=404, detail="Simulation job not found")
+        result = None
+        if row.status == "SUCCEEDED":
+            result = {
+                "id": row.id, "name": row.name, "strategy_id": row.strategy_id,
+                "configuration": json.loads(row.symbols_json), "parameters": json.loads(row.parameters_json),
+                "results": json.loads(row.results_json),
+            }
+        return {
+            "job_id": row.id, "simulation_id": row.id, "name": row.name,
+            "strategy_id": row.strategy_id, "status": row.status,
+            "progress": {"percent": row.progress, "stage": row.status.title()},
+            "error": row.error, "result": result,
         }
 
 

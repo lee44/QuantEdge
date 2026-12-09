@@ -55,6 +55,8 @@ Current verification: watchlists are persisted per user with API coverage, histo
 - [x] Performance metrics, reports, and benchmark comparison
 - [x] Single-/multi-symbol and walk-forward runs
 - [x] Filtered parquet EMA parameter sweeps with held-out test results
+- [x] Realized round-trip accounting, forced end liquidation, configurable execution costs, and timeframe-aware risk metrics
+- [x] Persisted asynchronous simulation jobs with progress/failure state, benchmark fields, and walk-forward validation
 
 ## Phase 5: advanced product — vertical slice implemented
 

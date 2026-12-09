@@ -6,13 +6,14 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from itertools import product
 from pathlib import Path
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 
-from app.backtesting.engine import BacktestConfig, BacktestEngine, BacktestResult, Trade
-from app.backtesting.metrics import calculate_metrics
+from app.backtesting.engine import BacktestConfig, BacktestEngine, BacktestResult, RealizedTrade, Trade
+from app.backtesting.metrics import calculate_metrics, periods_per_year_for_timeframe
+from app.backtesting.walk_forward import walk_forward
 from app.domain import Bar
 from app.domain import Side
-from app.strategies.contracts import OrderProposal, StrategyContext
+from app.strategies.contracts import OrderProposal, Strategy, StrategyContext
 from app.strategies.examples import EmaTrendStrategy
 
 
@@ -189,7 +190,7 @@ def run_ema_sweep(
         # from the full history would favor a combination that overfits that
         # history and would no longer be an independent test.
         output.extend((SweepResult(params, engine.run(train, strategy), False),
-                       SweepResult(params, engine.run(test, EmaTrendStrategy(params.fast_period, params.slow_period, params.quantity)), True)))
+                       SweepResult(params, engine.run(test, EmaTrendStrategy(params.fast_period, params.slow_period, params.quantity), train), True)))
     return tuple(output)
 
 
@@ -248,11 +249,11 @@ def rule_parameter_grid(
     candidates: list[tuple[int | Decimal, ...]] = []
     for name in names:
         raw = values.get(name, defaults[name])
-        sequence = raw if isinstance(raw, Sequence) and not isinstance(raw, (str, bytes)) else (raw,)
+        sequence = raw if isinstance(raw, Sequence) and not isinstance(raw, str | bytes) else (raw,)
         if not sequence:
             raise ValueError(f"parameter '{name}' must contain at least one value")
         candidates.append(tuple(_parameter_value(name, item) for item in sequence))
-    result = [RuleParameters(strategy_id, tuple(zip(names, combination))) for combination in product(*candidates)]
+    result = [RuleParameters(strategy_id, tuple(zip(names, combination, strict=True))) for combination in product(*candidates)]
     for item in result:
         if strategy_id != "pairs-spread":
             _build_rule_strategy(item)
@@ -299,9 +300,61 @@ def run_rule_based_sweep(
         output.extend(
             (
                 SweepResult(item, _run_configuration(train, item, engine), False),
-                SweepResult(item, _run_configuration(test, item, engine), True),
+                SweepResult(item, _run_configuration(test, item, engine, train), True),
             )
         )
+    return tuple(output)
+
+
+def run_walk_forward_sweep(
+    series: dict[str, Sequence[Bar]],
+    parameters: Sequence[EmaParameters | RuleParameters],
+    config: BacktestConfig | None = None,
+    train_bars: int = 100,
+    test_bars: int = 20,
+    step_size: int | None = None,
+) -> tuple[SweepResult, ...]:
+    """Evaluate each configuration across chronological walk-forward windows.
+
+    Args:
+        series: Chronological bars grouped by symbol.
+        parameters: EMA or rule-strategy configurations to evaluate.
+        config: Optional execution and metric settings.
+        train_bars: Historical context size for each window.
+        test_bars: Held-out bars traded in each window.
+        step_size: Window advance, defaulting to the held-out width.
+
+    Returns:
+        One held-out aggregate result per configuration.
+
+    Raises:
+        ValueError: If the series or requested windows are invalid.
+    """
+    if not parameters:
+        raise ValueError("at least one parameter configuration is required")
+    engine = BacktestEngine(config)
+    output: list[SweepResult] = []
+    for item in parameters:
+        def factory(training: dict[str, Sequence[Bar]], item: EmaParameters | RuleParameters = item) -> Strategy:
+            if isinstance(item, EmaParameters):
+                return EmaTrendStrategy(item.fast_period, item.slow_period, item.quantity)
+            return _build_rule_strategy(item)
+
+        windows = walk_forward(series, factory, train_bars, test_bars, engine=engine, step_size=step_size)
+        if not windows:
+            raise ValueError("series is too short for the requested walk-forward windows")
+        first = windows[0].result
+        equity = list(first.equity_curve)
+        trades = list(first.trades)
+        realized = list(first.realized_trades)
+        for window in windows[1:]:
+            equity.extend(window.result.equity_curve[1:])
+            trades.extend(window.result.trades)
+            realized.extend(window.result.realized_trades)
+        periods = config.periods_per_year if config and config.periods_per_year else (config and periods_per_year_for_timeframe(config.timeframe) if config and config.timeframe != "auto" else 252)
+        metrics = calculate_metrics(equity, 0, len(trades), periods or 252, timeframe=config.timeframe if config and config.timeframe != "auto" else None, realized_trades=realized)
+        aggregate = BacktestResult(tuple(equity), tuple(trades), metrics, tuple(realized), {"validation": "walk_forward", "windows": len(windows)})
+        output.append(SweepResult(item, aggregate, True))
     return tuple(output)
 
 
@@ -492,20 +545,21 @@ def _validate_pair_parameters(parameters: RuleParameters) -> None:
         raise ValueError("lookback must be greater than 1")
 
 
-def _run_configuration(series: dict[str, Sequence[Bar]], parameters: RuleParameters, engine: BacktestEngine) -> BacktestResult:
+def _run_configuration(series: dict[str, Sequence[Bar]], parameters: RuleParameters, engine: BacktestEngine, context_series: dict[str, Sequence[Bar]] | None = None) -> BacktestResult:
     """Run one configuration through the appropriate deterministic executor.
 
     Args:
         series: Chronological bars grouped by symbol.
         parameters: Rule-strategy configuration.
         engine: Backtest engine carrying simulation settings.
+        context_series: Optional earlier bars used only for indicator warmup.
 
     Returns:
         The simulated equity, trades, and performance metrics.
     """
     if parameters.strategy_id == "pairs-spread":
         return _run_pairs_backtest(series, parameters, engine.config)
-    return engine.run(series, _build_rule_strategy(parameters))
+    return engine.run(series, _build_rule_strategy(parameters), context_series)
 
 
 def _proposal(context: StrategyContext, side: Side, quantity: Decimal, reason: str, strategy_id: str) -> OrderProposal:
@@ -576,7 +630,7 @@ def _rsi(values: Sequence[Decimal], period: int) -> Decimal | None:
     losses = [max(values[index - 1] - values[index], Decimal("0")) for index in range(1, len(values))]
     average_gain = sum(gains[:period], Decimal("0")) / Decimal(period)
     average_loss = sum(losses[:period], Decimal("0")) / Decimal(period)
-    for gain, loss in zip(gains[period:], losses[period:]):
+    for gain, loss in zip(gains[period:], losses[period:], strict=True):
         average_gain = (average_gain * Decimal(period - 1) + gain) / Decimal(period)
         average_loss = (average_loss * Decimal(period - 1) + loss) / Decimal(period)
     if average_loss == 0:
@@ -672,14 +726,16 @@ def _run_pairs_backtest(
     entry, exit_zscore, quantity = values["entry_zscore"], values["exit_zscore"], values["quantity"]
     assert isinstance(lookback, int) and isinstance(hedge_ratio, Decimal)
     assert isinstance(entry, Decimal) and isinstance(exit_zscore, Decimal) and isinstance(quantity, Decimal)
+    periods = config.periods_per_year or (periods_per_year_for_timeframe(config.timeframe) if config.timeframe != "auto" else 252)
     if len(points) <= lookback:
         initial = (config.initial_cash,)
-        return BacktestResult(initial, (), calculate_metrics(initial, 0, 0))
+        return BacktestResult(initial, (), calculate_metrics(initial, 0, 0, periods, timeframe=None if config.timeframe == "auto" else config.timeframe), metadata={"symbols": (first, second), "benchmark_compatible": True})
     cash = config.initial_cash
     positions = {first: Decimal("0"), second: Decimal("0")}
     equity = [cash]
     trades: list[Trade] = []
-    wins = 0
+    realized: list[RealizedTrade] = []
+    open_legs: dict[str, tuple[Decimal, Decimal, Decimal, object]] = {}
     spreads = [first_by_time[point].close - hedge_ratio * second_by_time[point].close for point in points]
     for index in range(lookback, len(points)):
         window = spreads[index - lookback:index]
@@ -687,22 +743,28 @@ def _run_pairs_backtest(
         deviation = (sum((value - mean) ** 2 for value in window) / Decimal(lookback)).sqrt()
         zscore = Decimal("0") if deviation == 0 else (spreads[index - 1] - mean) / deviation
         first_bar, second_bar = first_by_time[points[index]], second_by_time[points[index]]
-        if positions[first] == 0 and positions[second] == 0 and abs(zscore) >= entry:
-            direction = Decimal("-1") if zscore > 0 else Decimal("1")
-            first_quantity = quantity * direction
-            second_quantity = quantity * hedge_ratio * -direction
-            cash = _pair_order(cash, trades, first_bar, first_quantity, config, "spread entry")
-            cash = _pair_order(cash, trades, second_bar, second_quantity, config, "spread entry")
-            positions[first] += first_quantity
-            positions[second] += second_quantity
-        elif positions[first] != 0 and abs(zscore) <= exit_zscore:
-            cash = _pair_order(cash, trades, first_bar, -positions[first], config, "spread exit")
-            cash = _pair_order(cash, trades, second_bar, -positions[second], config, "spread exit")
+        legs = ((first, quantity * (Decimal("-1") if zscore > 0 else Decimal("1"))), (second, quantity * hedge_ratio * (Decimal("1") if zscore > 0 else Decimal("-1"))))
+        if not open_legs and abs(zscore) >= entry:
+            for symbol, signed_quantity in legs:
+                bar = first_bar if symbol == first else second_bar
+                cash, price, fee = _pair_order(cash, trades, bar, signed_quantity, config, "spread entry")
+                positions[symbol] = signed_quantity
+                open_legs[symbol] = (signed_quantity, price, fee, bar.timestamp)
+        elif open_legs and abs(zscore) <= exit_zscore:
+            cash, exit_legs = _close_pair(cash, trades, first_bar, second_bar, positions, config, "spread exit")
+            realized.append(_pair_realized(open_legs, exit_legs, points[index], "spread exit", False))
+            open_legs.clear()
             positions[first] = positions[second] = Decimal("0")
-            wins += 1
         marked = cash + positions[first] * first_bar.close + positions[second] * second_bar.close
         equity.append(marked)
-    return BacktestResult(tuple(equity), tuple(trades), calculate_metrics(equity, wins, len(trades)))
+    if open_legs and config.liquidate_at_end:
+        final_first, final_second = first_by_time[points[-1]], second_by_time[points[-1]]
+        cash, exit_legs = _close_pair(cash, trades, final_first, final_second, positions, config, "end liquidation", True)
+        realized.append(_pair_realized(open_legs, exit_legs, points[-1], "end liquidation", True))
+        equity.append(cash)
+    metrics = calculate_metrics(equity, 0, len(realized), periods, timeframe=None if config.timeframe == "auto" else config.timeframe, realized_trades=realized)
+    metadata = {"symbols": (first, second), "timeframe": config.timeframe, "periods_per_year": periods, "liquidated_at_end": bool(realized and realized[-1].forced_exit), "benchmark_compatible": True}
+    return BacktestResult(tuple(equity), tuple(trades), metrics, tuple(realized), metadata)
 
 
 def _pair_order(
@@ -712,7 +774,8 @@ def _pair_order(
     signed_quantity: Decimal,
     config: BacktestConfig,
     reason: str,
-) -> Decimal:
+    reference_price: Decimal | None = None,
+) -> tuple[Decimal, Decimal, Decimal]:
     """Apply one simulated pair leg at the next bar open.
 
     Args:
@@ -722,18 +785,153 @@ def _pair_order(
         signed_quantity: Positive buy or negative sell quantity.
         config: Slippage and commission settings.
         reason: Pair signal reason.
+        reference_price: Optional close price used for forced liquidation.
 
     Returns:
-        Cash balance after the leg fill.
+        Cash balance, effective fill price, and allocated fill fee.
     """
     if signed_quantity == 0:
-        return cash
+        return cash, Decimal("0"), Decimal("0")
     side = Side.BUY if signed_quantity > 0 else Side.SELL
     quantity = abs(signed_quantity)
-    slip = config.slippage_bps / Decimal("10000")
-    price = bar.open * (Decimal("1") + slip if side is Side.BUY else Decimal("1") - slip)
+    slip = (config.slippage_bps + config.spread_bps / Decimal("2")) / Decimal("10000")
+    base = reference_price if reference_price is not None else bar.open
+    price = base * (Decimal("1") + slip if side is Side.BUY else Decimal("1") - slip)
+    notional = quantity * price
+    fee = max(config.commission + notional * config.commission_bps / Decimal("10000") + quantity * config.commission_per_unit, config.minimum_commission)
     trades.append(Trade(bar.symbol, side, quantity, price, bar.timestamp, reason))
-    return cash - signed_quantity * price - config.commission
+    return cash - signed_quantity * price - fee, price, fee
+
+
+def _close_pair(
+    cash: Decimal,
+    trades: list[Trade],
+    first_bar: Bar,
+    second_bar: Bar,
+    positions: dict[str, Decimal],
+    config: BacktestConfig,
+    reason: str,
+    forced: bool = False,
+) -> tuple[Decimal, dict[str, tuple[Decimal, Decimal, object]]]:
+    """Close both pair legs and return their effective exits and costs.
+
+    Args:
+        cash: Current pair cash balance.
+        trades: Mutable execution output list.
+        first_bar: Current bar for the first symbol.
+        second_bar: Current bar for the second symbol.
+        positions: Signed pair quantities to close.
+        config: Simulation cost settings.
+        reason: Exit or liquidation reason.
+        forced: Whether the close occurs at final bar closes.
+
+    Returns:
+        Updated cash and exit details keyed by symbol.
+    """
+    exits: dict[str, tuple[Decimal, Decimal, object]] = {}
+    for bar in (first_bar, second_bar):
+        signed_quantity = -positions[bar.symbol]
+        cash, price, fee = _pair_order(cash, trades, bar, signed_quantity, config, reason, bar.close if forced else None)
+        exits[bar.symbol] = (price, fee, bar.timestamp)
+    return cash, exits
+
+
+def _pair_realized(
+    entries: dict[str, tuple[Decimal, Decimal, Decimal, object]],
+    exits: dict[str, tuple[Decimal, Decimal, object]],
+    exit_timestamp: object,
+    reason: str,
+    forced: bool,
+) -> RealizedTrade:
+    """Aggregate two entry/exit legs into one realized pair round trip.
+
+    Args:
+        entries: Signed quantity, entry price, fee, and timestamp by symbol.
+        exits: Exit price, fee, and timestamp by symbol.
+        exit_timestamp: Common round-trip close timestamp.
+        reason: Signal or liquidation reason.
+        forced: Whether the round trip was force-liquidated.
+
+    Returns:
+        One realized trade with combined pair P&L and costs.
+    """
+    entry_value = Decimal("0")
+    exit_value = Decimal("0")
+    gross = Decimal("0")
+    costs = Decimal("0")
+    symbols = tuple(entries)
+    entry_timestamp = next(iter(entries.values()))[3]
+    for symbol, (signed_quantity, entry_price, entry_fee, _) in entries.items():
+        exit_price, exit_fee, _ = exits[symbol]
+        entry_value += abs(signed_quantity) * entry_price
+        exit_value += abs(signed_quantity) * exit_price
+        gross += signed_quantity * (exit_price - entry_price)
+        costs += entry_fee + exit_fee
+    net = gross - costs
+    return RealizedTrade(symbols, entry_timestamp, exit_timestamp, entry_value, exit_value, gross, costs, net, net / entry_value if entry_value else Decimal("0"), forced, reason)
+
+
+@dataclass(frozen=True, slots=True)
+class WalkForwardWindow:
+    """One chronological train/test validation window."""
+
+    training_start: object
+    training_end: object
+    test_start: object
+    test_end: object
+    result: BacktestResult
+
+
+def walk_forward_validate(
+    series: dict[str, Sequence[Bar]],
+    strategy_factory: Callable[[dict[str, Sequence[Bar]]], object],
+    train_bars: int,
+    test_bars: int,
+    engine: BacktestEngine | None = None,
+    step_bars: int | None = None,
+    expanding: bool = True,
+) -> tuple[WalkForwardWindow, ...]:
+    """Run leakage-safe rolling or expanding walk-forward validation.
+
+    Args:
+        series: Chronological bars grouped by symbol.
+        strategy_factory: Builds a strategy using training bars only.
+        train_bars: Number of bars in each training partition.
+        test_bars: Number of later bars in each test partition.
+        engine: Optional engine used for every test window.
+        step_bars: Window advance; defaults to the test width.
+        expanding: Keep all prior observations when true, otherwise roll training.
+
+    Returns:
+        Non-overlapping chronological validation windows with test-only results.
+
+    Raises:
+        ValueError: If inputs are empty, invalid, or cannot form a complete window.
+    """
+    if train_bars <= 0 or test_bars <= 0 or (step_bars is not None and step_bars <= 0):
+        raise ValueError("train_bars, test_bars, and step_bars must be positive")
+    if not series or any(not bars for bars in series.values()):
+        raise ValueError("series must contain at least one non-empty symbol series")
+    step = step_bars or test_bars
+    minimum = min(len(bars) for bars in series.values())
+    if minimum < train_bars + test_bars:
+        raise ValueError("series is too short for one walk-forward window")
+    runner = engine or BacktestEngine()
+    windows: list[WalkForwardWindow] = []
+    start = 0
+    while start + train_bars + test_bars <= minimum:
+        train_start = 0 if expanding else start
+        train_end = start + train_bars
+        test_end = train_end + test_bars
+        training = {symbol: bars[train_start:train_end] for symbol, bars in series.items()}
+        testing = {symbol: bars[train_end:test_end] for symbol, bars in series.items()}
+        result = runner.run(testing, strategy_factory(training), training)
+        first = next(iter(testing.values()))
+        metadata = {**result.metadata, "validation": "walk_forward", "window_start": start, "training_bars": train_bars, "test_bars": test_bars}
+        result = BacktestResult(result.equity_curve, result.trades, result.metrics, result.realized_trades, metadata)
+        windows.append(WalkForwardWindow(training[next(iter(training))][0].timestamp, training[next(iter(training))][-1].timestamp, first[0].timestamp, first[-1].timestamp, result))
+        start += step
+    return tuple(windows)
 
 
 def _utc(value: datetime) -> datetime:

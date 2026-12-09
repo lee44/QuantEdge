@@ -35,7 +35,10 @@ type SimulationSummary = {
   configuration_count: number
   start_date?: string | null
   end_date?: string | null
-  status?: 'running' | 'failed'
+  status?: 'QUEUED' | 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'running' | 'failed'
+  progress?: { percent: number; stage?: string | null; message?: string | null } | null
+  error?: string | null
+  job_id?: string | null
 }
 
 type SimulationRun = {
@@ -43,15 +46,26 @@ type SimulationRun = {
   name: string
   strategy_id: string
   results: Array<{
-    fast_period: number
-    slow_period: number
+    fast_period?: number
+    slow_period?: number
+    parameters?: Record<string, unknown>
     metrics: Record<string, string>
     training_metrics?: Record<string, string>
+    benchmark_metrics?: Record<string, string>
+    risk_metrics?: Record<string, string>
+    comparison?: Record<string, string>
     trades: Array<{ side: string; quantity: string; price: string; timestamp: string; reason: string }>
   }>
+  costs?: { commission: string; slippage_bps: string; assumptions?: string | null }
+  validation?: { method: string; test_fraction: number; train_fraction?: number; test_window?: number; step_size?: number }
 }
 
 const strategyLabels: Record<string, string> = Object.fromEntries(strategies.map(([id, label]) => [id, label]))
+
+function requestSymbolsValid(value: string, multiple: boolean) {
+  const count = value.split(/[\s,]+/).filter(Boolean).length
+  return count > 0 && (multiple || count === 1)
+}
 
 const numericParameterDefaults: Record<string, Record<string, string>> = {
   'rsi-reversion': { period: '14', oversold: '30', overbought: '70' },
@@ -285,6 +299,16 @@ export default function SimulationsPage() {
   const [simulationName, setSimulationName] = useState('')
   const [startDate, setStartDate] = useState('2026-06-08')
   const [endDate, setEndDate] = useState('2026-07-07')
+  const [initialCash, setInitialCash] = useState('100000')
+  const [quantity, setQuantity] = useState('1')
+  const [commission, setCommission] = useState('0')
+  const [slippageBps, setSlippageBps] = useState('0')
+  const [benchmarkSymbol, setBenchmarkSymbol] = useState('SPY')
+  const [validationMethod, setValidationMethod] = useState<'holdout' | 'walk_forward'>('holdout')
+  const [testFraction, setTestFraction] = useState('0.3')
+  const [walkForwardTrainFraction, setWalkForwardTrainFraction] = useState('0.5')
+  const [walkForwardTestWindow, setWalkForwardTestWindow] = useState('20')
+  const [walkForwardStepSize, setWalkForwardStepSize] = useState('20')
   const [fastPeriods, setFastPeriods] = useState(['3', '5', '8'])
   const [slowPeriods, setSlowPeriods] = useState(['15', '20', '30'])
   const [strategyParameters, setStrategyParameters] = useState<Record<string, string>>({ ...numericParameterDefaults['rsi-reversion'] })
@@ -303,6 +327,7 @@ export default function SimulationsPage() {
   const [hasMoreHistory, setHasMoreHistory] = useState(false)
   const [historyOffset, setHistoryOffset] = useState(0)
   const [historyError, setHistoryError] = useState('')
+  const [pollingJobId, setPollingJobId] = useState<string | null>(null)
   const dateRangeWarning = !startDate || !endDate || new Date(`${endDate}T00:00:00`).getTime() - new Date(`${startDate}T00:00:00`).getTime() > 30 * 24 * 60 * 60 * 1000
   const allowsMultipleSymbols = draftStrategy?.[0] === 'pairs-spread'
   const strategyImplemented = draftStrategy?.[0] !== 'ml-extension'
@@ -313,9 +338,12 @@ export default function SimulationsPage() {
       try {
         const saved = await api.simulations()
         if (active) {
-          setSimulationHistory(saved)
+          const normalized = saved.map((item) => item.status === 'QUEUED' || item.status === 'RUNNING' ? { ...item, job_id: item.job_id ?? item.id } : item)
+          setSimulationHistory(normalized)
           setHistoryOffset(saved.length)
           setHasMoreHistory(saved.length === 50)
+          const activeJob = normalized.find((item) => item.job_id && (item.status === 'QUEUED' || item.status === 'RUNNING'))
+          if (activeJob?.job_id) setPollingJobId(activeJob.job_id)
         }
       } catch {
         // Saved results are optional; the page remains usable for a new run.
@@ -328,6 +356,46 @@ export default function SimulationsPage() {
       active = false
     }
   }, [])
+
+  useEffect(() => {
+    if (!pollingJobId) return
+    let active = true
+    let timer: number | undefined
+    const poll = async () => {
+      try {
+        const job = await api.simulationJob(pollingJobId)
+        if (!active) return
+        setSimulationHistory((current) => current.map((item) => item.job_id === pollingJobId ? {
+          ...item,
+          status: job.status,
+          progress: job.progress,
+          error: job.error,
+          ...(job.simulation_id ? { id: job.simulation_id } : {}),
+        } : item))
+        if (job.status === 'SUCCEEDED' && job.result) {
+          setSimulation(job.result as SimulationRun)
+          setSimulationHistory((current) => current.map((item) => item.job_id === pollingJobId ? { ...item, id: job.result?.id ?? item.id, status: 'SUCCEEDED', progress: { percent: 100, stage: 'Complete' } } : item))
+          setPollingJobId(null)
+          return
+        }
+        if (job.status === 'FAILED') {
+          setError(job.error ?? 'The simulation failed. Review the configuration and try again.')
+          setPollingJobId(null)
+          return
+        }
+        timer = window.setTimeout(() => void poll(), 1500)
+      } catch (cause) {
+        if (!active) return
+        setError(cause instanceof Error ? cause.message : 'Unable to read simulation progress')
+        timer = window.setTimeout(() => void poll(), 3000)
+      }
+    }
+    void poll()
+    return () => {
+      active = false
+      if (timer) window.clearTimeout(timer)
+    }
+  }, [pollingJobId])
 
   async function loadMoreHistory() {
     if (historyLoading) return
@@ -423,7 +491,7 @@ export default function SimulationsPage() {
    * Returns:
    *   Nothing; the request updates history and results asynchronously.
    */
-  function runSimulation() {
+  async function runSimulation() {
     if (!draftStrategy) return
     const pendingId = `pending-${Date.now()}`
     const requestStrategy = draftStrategy
@@ -444,27 +512,42 @@ export default function SimulationsPage() {
       configuration_count: requestStrategy[0] === 'ema-trend' || requestStrategy[0] === 'sma-crossover' ? fastPeriods.length * slowPeriods.length : 1,
       start_date: startDate || null,
       end_date: endDate || null,
-      status: 'running',
+      status: 'QUEUED',
+      progress: { percent: 0, stage: 'Queued' },
     }
 
     setSimulationHistory((current) => [pendingRun, ...current])
     setOpen(false)
     setError('')
-    setRunning(false)
+    setRunning(true)
 
-    void api
-      .runSimulation({
+    try {
+      const result = await api.runSimulation({
         strategy_id: requestStrategy[0],
         timeframe,
         ...(simulationName.trim() ? { name: simulationName.trim() } : {}),
         symbols: requestSymbols,
         parameters,
+        initial_cash: initialCash,
+        quantity,
+        commission,
+        slippage_bps: slippageBps,
+        validation_mode: validationMethod,
+        liquidate_at_end: true,
+        benchmark_symbol: benchmarkSymbol.trim() || null,
+        costs: { commission, slippage_bps: slippageBps, assumptions: 'Commission is charged per order; slippage is applied in basis points.' },
+        validation: validationMethod === 'walk_forward'
+          ? { method: validationMethod, test_fraction: Number(testFraction), train_fraction: Number(walkForwardTrainFraction), test_window: Number(walkForwardTestWindow), step_size: Number(walkForwardStepSize) }
+          : { method: validationMethod, test_fraction: Number(testFraction) },
         ...(startDate ? { start_date: startDate } : {}),
         ...(endDate ? { end_date: endDate } : {}),
       })
-      .then((result) => {
+      if ('job_id' in result) {
+        setSimulationHistory((current) => current.map((item) => item.id === pendingId ? { ...item, job_id: result.job_id, status: result.status, progress: result.progress } : item))
+        setPollingJobId(result.job_id)
+      } else {
         setStrategy(requestStrategy)
-        setSimulation(result)
+        setSimulation(result as SimulationRun)
         setSimulationHistory((current) => [
           {
             id: result.id,
@@ -473,17 +556,20 @@ export default function SimulationsPage() {
             created_at: new Date().toISOString(),
             dataset_path: '',
             configuration_count: result.results.length,
+            status: 'SUCCEEDED',
             start_date: startDate || null,
             end_date: endDate || null,
           },
           ...current.filter((item) => item.id !== pendingId && item.id !== result.id),
         ])
-        setSimulationName(result.name)
-      })
-      .catch((cause) => {
+        setSimulationName((result as SimulationRun).name)
+      }
+    } catch (cause) {
         setSimulationHistory((current) => current.map((item) => (item.id === pendingId ? { ...item, status: 'failed' } : item)))
         setError(cause instanceof Error ? cause.message : 'Unable to run simulation')
-      })
+    } finally {
+      setRunning(false)
+    }
   }
 
   return (
@@ -512,8 +598,9 @@ export default function SimulationsPage() {
               ) : simulationHistory.length ? (
                 <div className='space-y-2'>
                   {simulationHistory.map((item) => {
-                    const isRunning = item.status === 'running'
-                    const isFailed = item.status === 'failed'
+                    const isRunning = item.status === 'running' || item.status === 'QUEUED' || item.status === 'RUNNING'
+                    const isFailed = item.status === 'failed' || item.status === 'FAILED'
+                    const isSucceeded = !isRunning && !isFailed
                     return (
                       <div
                         key={item.id}
@@ -523,21 +610,25 @@ export default function SimulationsPage() {
                           <strong className='block truncate text-white mb-1'>{item.name}</strong>
                           <span className='text-[#7f91a5]'>
                             {isRunning ? (
-                              <span className='text-[#f2d28c]'>Simulation in progress… You can continue working.</span>
+                              <span className='text-[#f2d28c]'>
+                                <span className='block'>{item.progress?.stage ?? 'Simulation in progress'} · {Math.round(item.progress?.percent ?? 0)}%</span>
+                                <span className='mt-2 block h-1.5 w-full max-w-sm overflow-hidden rounded-full bg-[#1d2a38]' aria-label={`Simulation progress ${Math.round(item.progress?.percent ?? 0)} percent`}><span className='block h-full rounded-full bg-[#38d6c7] transition-[width]' style={{ width: `${Math.min(100, Math.max(0, item.progress?.percent ?? 0))}%` }} /></span>
+                                <span className='mt-1 block text-[#7f91a5]'>You can continue working.</span>
+                              </span>
                             ) : isFailed ? (
-                              <span className='text-[#ffb5b5]'>Simulation failed. Check the error message above.</span>
+                              <span className='text-[#ffb5b5]'>Simulation failed{item.error ? `: ${item.error}` : '. Review the configuration and try again.'}</span>
                             ) : (
                               <span className='mt-1 block'>{item.configuration_count} configurations</span>
                             )}
                             <span className='mt-1 block text-[#38d6c7]'>
                               {strategyLabels[item.strategy_id] ?? item.strategy_id}
-                              {!isRunning && !isFailed && <span className='ml-2 text-[#7f91a5]'>· {item.start_date || item.end_date ? `${item.start_date ?? 'Beginning'} – ${item.end_date ?? 'Latest'}` : 'Date range unavailable'}</span>}
+                              {isSucceeded && <span className='ml-2 text-[#7f91a5]'>· {item.start_date || item.end_date ? `${item.start_date ?? 'Beginning'} – ${item.end_date ?? 'Latest'}` : 'Date range unavailable'}</span>}
                             </span>
                           </span>
                         </span>
-                        {!isRunning && !isFailed && <span className='ml-auto shrink-0 text-right text-[#7f91a5]'>{new Date(item.created_at).toLocaleString()}</span>}
+                        {isSucceeded && <span className='ml-auto shrink-0 text-right text-[#7f91a5]'>{new Date(item.created_at).toLocaleString()}</span>}
                         <div className='flex shrink-0 items-center gap-1'>
-                          {isRunning ? <span className='text-xs text-[#f2d28c]'>Running…</span> : !isFailed && <Button type='button' variant='secondary' size='sm' onClick={() => void selectSimulation(item.id)}>View results</Button>}
+                          {isRunning ? <span className='text-xs text-[#f2d28c]'>{item.status === 'QUEUED' ? 'Queued…' : 'Running…'}</span> : !isFailed && <Button type='button' variant='secondary' size='sm' onClick={() => void selectSimulation(item.id)}>View results</Button>}
                           <Button
                             type='button'
                             variant='ghost'
@@ -633,7 +724,7 @@ export default function SimulationsPage() {
                         <div className='flex items-center justify-between gap-3'>
                           <span>
                             <strong className='text-white'>
-                              {item.fast_period}/{item.slow_period}
+                              {item.fast_period ?? String(item.parameters?.fast_period ?? item.parameters?.period ?? 'configuration')}/{item.slow_period ?? String(item.parameters?.slow_period ?? '')}
                             </strong>
                             <span className='ml-2 text-[#7f91a5]'>short / long EMA</span>
                           </span>
@@ -660,6 +751,15 @@ export default function SimulationsPage() {
                         </div>
                         {expanded && (
                           <>
+                            <div className='mb-3 rounded-md border border-[#294052] bg-[#101c28] p-3 text-[11px] text-[#b9c8d5]'>
+                              <div className='mb-2 font-semibold text-white'>Train vs held-out test</div>
+                              <div className='grid gap-2 sm:grid-cols-3'>
+                                <span>Train Sharpe <strong className='text-white'>{item.training_metrics?.sharpe_ratio ? Number(item.training_metrics.sharpe_ratio).toFixed(2) : '—'}</strong></span>
+                                <span>Test Sharpe <strong className='text-white'>{item.metrics.sharpe_ratio ? Number(item.metrics.sharpe_ratio).toFixed(2) : '—'}</strong></span>
+                                <span>Test return <strong className='text-white'>{item.metrics.total_return ? `${(Number(item.metrics.total_return) * 100).toFixed(2)}%` : '—'}</strong></span>
+                              </div>
+                              <p className='mt-2 text-[#7f91a5]'>The held-out partition is untouched during selection; compare it with training to spot overfitting.</p>
+                            </div>
                             <div className='mt-3 grid grid-cols-2 gap-2 text-[#b9c8d5] sm:grid-cols-3'>
                               <span>
                                 <InfoLabel label='Total return' description='The overall percentage gain or loss across the simulation period.' />{' '}
@@ -681,6 +781,8 @@ export default function SimulationsPage() {
                                 <InfoLabel label='Trades' description='The total number of completed trades generated by this configuration.' />{' '}
                                 <strong className='ml-1 rounded bg-[#162733] px-1.5 py-0.5 text-white'>{item.metrics.trade_count}</strong>
                               </span>
+                              {Object.entries(item.risk_metrics ?? {}).map(([key, value]) => <span key={`risk-${key}`}><InfoLabel label={key.replaceAll('_', ' ')} description='Server-calculated risk statistic for this configuration.' /> <strong className='ml-1 rounded bg-[#162733] px-1.5 py-0.5 text-white'>{value}</strong></span>)}
+                              {Object.entries(item.comparison ?? item.benchmark_metrics ?? {}).map(([key, value]) => <span key={`comparison-${key}`}><InfoLabel label={`Benchmark ${key.replaceAll('_', ' ')}`} description='Difference between this strategy and the selected benchmark.' /> <strong className='ml-1 rounded bg-[#162733] px-1.5 py-0.5 text-white'>{value}</strong></span>)}
                             </div>
                             <div className='mt-3 border-t border-[#1d2a38] pt-3'>
                               <div className='mb-2 font-semibold text-[#b9c8d5]'>
@@ -945,6 +1047,28 @@ export default function SimulationsPage() {
                     <Input type='date' className='mt-2' value={endDate} onChange={(event) => setEndDate(event.target.value)} />
                   </label>
                 </div>
+                <div className='rounded-md border border-[#294052] bg-[#0b131d] p-3'>
+                  <div className='mb-3 flex items-center justify-between'>
+                    <span className='text-xs font-bold uppercase tracking-[1.2px] text-[#38d6c7]'>Capital, costs & validation</span>
+                    <InfoLabel label='Assumptions' description='These are simulation assumptions only. They do not submit orders or change broker risk controls.' />
+                  </div>
+                  <div className='grid gap-3 sm:grid-cols-2'>
+                    <label className={fieldLabelClass}>Initial cash<Input type='number' min='1' step='any' className='mt-2' value={initialCash} onChange={(event) => setInitialCash(event.target.value)} /></label>
+                    <label className={fieldLabelClass}>Quantity per signal<Input type='number' min='0.0001' step='any' className='mt-2' value={quantity} onChange={(event) => setQuantity(event.target.value)} /></label>
+                    <label className={fieldLabelClass}>Commission per order<Input type='number' min='0' step='any' className='mt-2' value={commission} onChange={(event) => setCommission(event.target.value)} /></label>
+                    <label className={fieldLabelClass}>Slippage (basis points)<Input type='number' min='0' step='0.1' className='mt-2' value={slippageBps} onChange={(event) => setSlippageBps(event.target.value)} /></label>
+                    <label className={fieldLabelClass}>Benchmark symbol<Input className='mt-2' value={benchmarkSymbol} onChange={(event) => setBenchmarkSymbol(event.target.value.toUpperCase())} /></label>
+                    <label className={fieldLabelClass}>Validation method<select className='mt-2 flex h-10 w-full rounded-md border border-[#294052] bg-[#101c28] px-3 text-sm text-white' value={validationMethod} onChange={(event) => setValidationMethod(event.target.value as 'holdout' | 'walk_forward')}><option value='holdout'>Train / held-out test</option><option value='walk_forward'>Walk-forward validation</option></select></label>
+                  </div>
+                  <p className='mt-3 text-xs leading-5 text-[#7f91a5]'>Results include costs, benchmark comparison, drawdown and risk metrics when the server can calculate them. A strong training result is not evidence of out-of-sample performance.</p>
+                  <div className='mt-3 grid gap-3 sm:grid-cols-3'>
+                    <label className={fieldLabelClass}>Held-out fraction<Input type='number' min='0.05' max='0.9' step='0.05' className='mt-2' value={testFraction} onChange={(event) => setTestFraction(event.target.value)} /></label>
+                    {validationMethod === 'walk_forward' && <>
+                      <label className={fieldLabelClass}>Train fraction<Input type='number' min='0.1' max='0.9' step='0.05' className='mt-2' value={walkForwardTrainFraction} onChange={(event) => setWalkForwardTrainFraction(event.target.value)} /></label>
+                      <label className={fieldLabelClass}>Test window / step<Input type='number' min='1' step='1' className='mt-2' value={walkForwardTestWindow} onChange={(event) => { setWalkForwardTestWindow(event.target.value); setWalkForwardStepSize(event.target.value) }} /></label>
+                    </>}
+                  </div>
+                </div>
                 {strategyImplemented && draftStrategy && <StrategyParameters
                   strategyId={draftStrategy[0]}
                   fastPeriods={fastPeriods}
@@ -965,7 +1089,7 @@ export default function SimulationsPage() {
                   <Button variant='ghost' onClick={() => setStep(1)}>
                     <ArrowLeft /> Back
                   </Button>
-                  <Button disabled={running || !strategyImplemented} onClick={runSimulation}>
+                  <Button disabled={running || !strategyImplemented || !requestSymbolsValid(symbols, allowsMultipleSymbols) || Number(initialCash) <= 0 || Number(quantity) <= 0} onClick={() => void runSimulation()}>
                     <Play /> {running ? 'Running simulation…' : 'Run simulation'}
                   </Button>
                 </div>

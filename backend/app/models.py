@@ -227,6 +227,12 @@ class SimulationExperimentRecord(Base):
     parameters_json: Mapped[str] = mapped_column(Text)
     results_json: Mapped[str] = mapped_column(Text)
     dataset_path: Mapped[str] = mapped_column(Text)
+    request_json: Mapped[str] = mapped_column(Text, default="{}", server_default="{}")
+    status: Mapped[str] = mapped_column(String(20), default="SUCCEEDED", server_default="SUCCEEDED", index=True)
+    progress: Mapped[int] = mapped_column(default=100, server_default="100")
+    error: Mapped[str | None] = mapped_column(Text)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
 
 
