@@ -1,12 +1,12 @@
 'use client'
 import { Bell, Bot, ChartCandlestick, CircleDollarSign, LayoutDashboard, Settings, ShieldCheck, WalletCards, FlaskConical, Compass } from 'lucide-react'
+import { useQuery } from '@tanstack/react-query'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { useQuery } from '@tanstack/react-query'
-import { api } from '@/lib/api'
 import { AuthGate } from '@/components/auth-gate'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
+import { api } from '@/lib/api'
 const links = [
   ['/', 'Overview', LayoutDashboard],
   ['/markets', 'Markets', ChartCandlestick],
@@ -43,7 +43,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 function AuthenticatedShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname()
   const account = useQuery({ queryKey: ['account'], queryFn: api.account, refetchInterval: 5_000 })
-  const tradingMode = account.data?.trading_mode ?? 'Loading mode'
+  const tradingMode = account.data?.trading_mode === 'LIVE' ? 'Live' : account.data?.trading_mode === 'PAPER' ? 'Paper' : account.data?.trading_mode === 'SIMULATION' ? 'Simulation' : 'Loading environment'
   return (
     <div className='min-h-screen bg-[#070b11] text-[#e9f0f7] md:grid md:grid-cols-[230px_1fr] lg:grid-cols-[230px_1fr]'>
       <aside className='sticky top-0 hidden h-screen flex-col border-r border-[#1d2a38] bg-[#080d14] px-3.5 py-6 md:flex lg:px-3.5'>
