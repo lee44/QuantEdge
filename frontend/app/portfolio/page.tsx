@@ -48,7 +48,7 @@ export default function PortfolioPage() {
   const [researchSymbol, setResearchSymbol] = useState<string | null>(null)
   return (
     <AppShell>
-      {account.isPending ? <PageSkeleton /> : (
+      {account.isPending ? <PageSkeleton variant='portfolio' /> : (
       <div className='mx-auto max-w-[1500px] p-4 md:p-[34px]'>
         <div className='mb-6'>
           <span className='text-xs font-extrabold tracking-[1.8px] text-[#38d6c7]'>HOLDINGS</span>

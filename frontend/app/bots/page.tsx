@@ -278,7 +278,7 @@ export default function BotsPage() {
           </CardHeader>
           <CardContent>
             {bots.isLoading ? (
-              <PageSkeleton />
+              <PageSkeleton variant='bots' />
             ) : bots.data?.length ? (
               <div>
                 {bots.data.map((bot) => (

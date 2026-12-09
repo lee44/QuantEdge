@@ -115,7 +115,7 @@ export default function DiscoverPage() {
     <PageLayout>
       <PageHeader eyebrow='MARKET INTELLIGENCE' title='Discover' description='Find stocks rising in price or receiving fresh news coverage.' actions={<Button variant='outline' size='sm' onClick={() => void discover.refetch()} disabled={discover.isFetching}>{discover.isFetching ? 'Refreshing…' : 'Refresh'}</Button>} />
       <div className='mb-5 text-xs text-[#7f91a5]'>Source: Alpaca market data and news{data ? ` · Updated ${timestamp(data.as_of)}` : ''}. Discovery is informational and does not place orders.</div>
-      {discover.isPending && <PageSkeleton />}
+      {discover.isPending && <PageSkeleton variant='discover' />}
       {discover.isError && <Card><CardContent className='space-y-3'><p className='text-sm text-[#fecdd3]' role='alert'>{discover.error.message}</p><Button variant='outline' size='sm' onClick={() => void discover.refetch()}>Try again</Button></CardContent></Card>}
       {data && <div className='grid gap-5 xl:grid-cols-2'>
         <Card>

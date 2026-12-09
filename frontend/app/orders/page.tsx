@@ -48,7 +48,7 @@ export default function OrdersPage() {
               <SectionHeading title={connected ? `Alpaca ${mode === 'LIVE' ? 'live' : 'paper'} order history` : 'Simulation order history'} action={<span className='text-xs text-[#7f91a5]'>{history.data?.length ?? 0} total</span>} />
           </CardHeader>
           <CardContent>
-            {(account.isPending || history.isPending) && <PageSkeleton />}
+            {(account.isPending || history.isPending) && <PageSkeleton variant='table' />}
             {account.isError && <p className='text-sm text-[#fb7185]' role='alert'>{account.error.message}</p>}
             {history.isError && <p className='text-sm text-[#fb7185]' role='alert'>{history.error.message}</p>}
             {history.isSuccess && history.data.length === 0 && <p className='text-sm text-[#7f91a5]'>No orders found.</p>}

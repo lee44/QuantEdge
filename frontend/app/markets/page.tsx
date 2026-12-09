@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react'
 import { AppShell } from '@/components/app-shell'
 import { MarketBrowser } from '@/components/market-browser'
+import { PageSkeleton } from '@/components/page-skeleton'
 
 /**
  * Restore the last market ticker and render the Markets workspace.
@@ -12,12 +13,14 @@ import { MarketBrowser } from '@/components/market-browser'
 export default function MarketsPage() {
   const [query, setQuery] = useState('')
   const [selectedSymbol, setSelectedSymbol] = useState<string | null>(null)
+  const [hydrated, setHydrated] = useState(false)
   useEffect(() => {
     const stored = new URLSearchParams(window.location.search).get('symbol') ?? window.sessionStorage.getItem('quantedge:last-market-symbol')
     if (stored && /^[A-Za-z0-9][A-Za-z0-9.\-]{0,19}$/.test(stored)) {
       setQuery(stored.toUpperCase())
       setSelectedSymbol(stored.toUpperCase())
     }
+    setHydrated(true)
   }, [])
   /**
    * Remember the selected ticker so an active research job is easy to reopen.
@@ -32,6 +35,7 @@ export default function MarketsPage() {
   }
   return (
     <AppShell>
+      {!hydrated ? <PageSkeleton variant='markets' /> :
       <div className={`mx-auto max-w-[1500px] px-4 py-8 transition-all duration-500 md:px-[34px] md:py-12 ${selectedSymbol ? 'min-h-0' : 'flex min-h-[calc(100vh-5rem)] flex-col justify-center'}`}>
         {!selectedSymbol && <header className='mx-auto mb-8 text-center'>
           <p className='mb-3 text-xs font-semibold uppercase tracking-[0.24em] text-[#7f91a5]'>
@@ -45,7 +49,7 @@ export default function MarketsPage() {
         <div className='animate-in fade-in slide-in-from-bottom-2 duration-500'>
           <MarketBrowser query={query} onQueryChange={setQuery} onSelectSymbol={selectSymbol} selectedSymbol={selectedSymbol} />
         </div>
-      </div>
+      </div>}
     </AppShell>
   )
 }

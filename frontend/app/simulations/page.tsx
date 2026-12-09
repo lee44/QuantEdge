@@ -508,7 +508,7 @@ export default function SimulationsPage() {
             <CardContent>
               {error && <div role='alert' className='mb-3 rounded-md border border-[#f07f7f66] bg-[#2a1518] p-3 text-xs text-[#ffb5b5]'>{error}</div>}
               {restoring ? (
-                <PageSkeleton />
+                <PageSkeleton variant='simulations' />
               ) : simulationHistory.length ? (
                 <div className='space-y-2'>
                   {simulationHistory.map((item) => {

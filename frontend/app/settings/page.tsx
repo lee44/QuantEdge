@@ -41,7 +41,7 @@ export default function SettingsPage() {
   return (
     <AppShell>
       {me.isPending ? (
-        <PageSkeleton />
+        <PageSkeleton variant='settings' />
       ) : (
         <PageLayout>
           <PageHeader eyebrow='WORKSPACE CONFIGURATION' title='Settings' description='Manage your workspace settings and access.' />
