@@ -97,7 +97,7 @@ export function OrderTicket({ symbol, onSymbolChange, onSubmitted }: OrderTicket
         </div>
         {orderType === 'LIMIT' && <label className={fieldLabelClass}>
           Limit price
-          <Input className='mt-2' type='number' min='0.0001' step='0.0001' value={limitPrice} onChange={(e) => setLimitPrice(e.target.value)} />
+          <span className='relative mt-2 block'><span className='pointer-events-none absolute inset-y-0 left-3 flex items-center text-sm text-[#7f91a5]'>$</span><Input className='pl-7' type='number' min='0.0001' step='0.0001' value={limitPrice} onChange={(e) => setLimitPrice(e.target.value)} /></span>
         </label>}
         <div className='mt-4 flex justify-between border-t border-[#1d2a38] pt-3 text-xs text-[#7f91a5]'>
           <span>Estimated value</span>

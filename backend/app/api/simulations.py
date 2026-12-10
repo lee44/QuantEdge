@@ -67,13 +67,19 @@ class SimulationRequest(BaseModel):
         return start, end
 
 
-def serialize(item: object, training_item: object | None = None, benchmark_metrics: dict[str, str] | None = None) -> dict[str, object]:
+def serialize(
+    item: object,
+    training_item: object | None = None,
+    benchmark_metrics: dict[str, str] | None = None,
+    benchmark_curve: list[dict[str, str]] | None = None,
+) -> dict[str, object]:
     """Serialize one sweep result without converting Decimal values to floats.
 
     Args:
         item: EMA or rule-strategy sweep result.
         training_item: Optional matching training result for held-out output.
         benchmark_metrics: Optional buy-and-hold metrics for the same window.
+        benchmark_curve: Optional timestamped benchmark close prices for charting.
 
     Returns:
         JSON-compatible result fields, including strategy-specific parameters.
@@ -93,10 +99,23 @@ def serialize(item: object, training_item: object | None = None, benchmark_metri
         "metadata": {key: str(value) if isinstance(value, Decimal) else value for key, value in result.metadata.items()},
     }
     if training_item is not None:
+        # Keep selection metrics tied to the held-out partition, while exposing
+        # the complete requested-period activity for the results viewer.
+        activity_trades = sorted(
+            (*training_item.backtest.trades, *result.trades),
+            key=lambda trade: trade.timestamp,
+        )  # type: ignore[attr-defined]
+        serialized["activity_trades"] = [
+            {**asdict(trade), "side": trade.side.value, "quantity": str(trade.quantity), "price": str(trade.price), "timestamp": str(trade.timestamp)}
+            for trade in activity_trades
+        ]
+    if training_item is not None:
         training_metrics = training_item.backtest.metrics  # type: ignore[attr-defined]
         serialized["training_metrics"] = {key: str(value) for key, value in asdict(training_metrics).items()}
     if benchmark_metrics is not None:
         serialized["benchmark_metrics"] = benchmark_metrics
+    if benchmark_curve is not None:
+        serialized["benchmark_curve"] = benchmark_curve
     return serialized
 
 
@@ -280,20 +299,34 @@ def _execute_simulation(
     payload_json = {"symbols": sorted(series), "bar_counts": {symbol: len(bars) for symbol, bars in series.items()}, "request": payload.model_dump(mode="json")}
     benchmark_symbol = payload.benchmark_symbol.upper() if payload.benchmark_symbol else None
     benchmark_metrics: dict[str, str] | None = None
+    benchmark_curve: list[dict[str, str]] | None = None
     if benchmark_symbol and benchmark_symbol in benchmark_series and held_out:
-        bars = benchmark_series[benchmark_symbol]
+        selected = held_out[0].backtest
+        result_start = selected.metadata.get("start")
+        result_end = selected.metadata.get("end")
+        bars = tuple(
+            bar
+            for bar in benchmark_series[benchmark_symbol]
+            if (not isinstance(result_start, datetime) or bar.timestamp >= result_start)
+            and (not isinstance(result_end, datetime) or bar.timestamp <= result_end)
+        )
+        if not bars:
+            raise ValueError("benchmark has no bars matching the held-out simulation window")
         initial_equity = held_out[0].backtest.equity_curve[0]
+        benchmark_equity = [initial_equity, *(initial_equity * bar.close / bars[0].close for bar in bars)]
+        benchmark_curve = [{"timestamp": bar.timestamp.isoformat(), "price": str(bar.close)} for bar in bars]
         benchmark_metrics = {
             key: str(value)
             for key, value in asdict(calculate_metrics(
-                [initial_equity, initial_equity * bars[-1].close / bars[0].close],
+                benchmark_equity,
                 0,
                 0,
                 held_out[0].backtest.metrics.periods_per_year if held_out else 252,
+                timeframe=payload.timeframe,
             )).items()
         }
     result_json = [
-        serialize(item, training_by_parameters.get(_configuration_key(item.parameters)), benchmark_metrics)
+        serialize(item, training_by_parameters.get(_configuration_key(item.parameters)), benchmark_metrics, benchmark_curve)
         for item in held_out
     ]
     return payload_json, result_json, parameters
@@ -406,6 +439,8 @@ async def list_simulations(
                 SimulationExperimentRecord.name,
                 SimulationExperimentRecord.strategy_id,
                 SimulationExperimentRecord.created_at,
+                SimulationExperimentRecord.started_at,
+                SimulationExperimentRecord.finished_at,
                 SimulationExperimentRecord.dataset_path,
                 SimulationExperimentRecord.symbols_json,
                 SimulationExperimentRecord.parameters_json,
@@ -420,7 +455,7 @@ async def list_simulations(
         ).all()
         summaries = []
         for row in rows:
-            experiment_id, name, strategy_id, created_at, dataset_path, symbols_json, parameters_json, job_status, progress, error = row
+            experiment_id, name, strategy_id, created_at, started_at, finished_at, dataset_path, symbols_json, parameters_json, job_status, progress, error = row
             configuration = json.loads(symbols_json)
             run_request = configuration.get("request", {})
             summaries.append(
@@ -429,6 +464,8 @@ async def list_simulations(
                     "name": name,
                     "strategy_id": strategy_id,
                     "created_at": created_at,
+                    "started_at": started_at,
+                    "finished_at": finished_at,
                     "dataset_path": dataset_path,
                     "configuration_count": len(json.loads(parameters_json)),
                     "start_date": run_request.get("start_date"),
@@ -484,6 +521,7 @@ async def get_simulation_job(job_id: str, request: Request, user: AuthenticatedU
         if row.status == "SUCCEEDED":
             result = {
                 "id": row.id, "name": row.name, "strategy_id": row.strategy_id,
+                "started_at": row.started_at, "finished_at": row.finished_at,
                 "configuration": json.loads(row.symbols_json), "parameters": json.loads(row.parameters_json),
                 "results": json.loads(row.results_json),
             }
@@ -491,6 +529,7 @@ async def get_simulation_job(job_id: str, request: Request, user: AuthenticatedU
             "job_id": row.id, "simulation_id": row.id, "name": row.name,
             "strategy_id": row.strategy_id, "status": row.status,
             "progress": {"percent": row.progress, "stage": row.status.title()},
+            "started_at": row.started_at, "finished_at": row.finished_at,
             "error": row.error, "result": result,
         }
 

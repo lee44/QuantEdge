@@ -352,8 +352,21 @@ def run_walk_forward_sweep(
             trades.extend(window.result.trades)
             realized.extend(window.result.realized_trades)
         periods = config.periods_per_year if config and config.periods_per_year else (config and periods_per_year_for_timeframe(config.timeframe) if config and config.timeframe != "auto" else 252)
-        metrics = calculate_metrics(equity, 0, len(trades), periods or 252, timeframe=config.timeframe if config and config.timeframe != "auto" else None, realized_trades=realized)
-        aggregate = BacktestResult(tuple(equity), tuple(trades), metrics, tuple(realized), {"validation": "walk_forward", "windows": len(windows)})
+        metrics = calculate_metrics(equity, 0, len(realized), periods or 252, timeframe=config.timeframe if config and config.timeframe != "auto" else None, realized_trades=realized)
+        aggregate = BacktestResult(
+            tuple(equity),
+            tuple(trades),
+            metrics,
+            tuple(realized),
+            {
+                "validation": "walk_forward",
+                "windows": len(windows),
+                "start": windows[0].test_start,
+                "end": windows[-1].test_end,
+                "timeframe": config.timeframe if config else "auto",
+                "periods_per_year": periods,
+            },
+        )
         output.append(SweepResult(item, aggregate, True))
     return tuple(output)
 

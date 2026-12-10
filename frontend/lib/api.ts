@@ -96,6 +96,8 @@ export type SimulationJob = {
   simulation_id?: string | null;
   name?: string | null;
   strategy_id: string;
+  started_at?: string | null;
+  finished_at?: string | null;
   status: SimulationStatus;
   progress?: SimulationProgress | null;
   error?: string | null;
@@ -112,7 +114,7 @@ export type SimulationResult = {
   comparison?: Record<string, string>;
   trades: Array<{ side: string; quantity: string; price: string; timestamp: string; reason: string }>;
 };
-export type SimulationRun = { id: string; name: string; strategy_id: string; results: SimulationResult[]; configuration?: Record<string, unknown>; costs?: SimulationCosts; validation?: SimulationValidation };
+export type SimulationRun = { id: string; name: string; strategy_id: string; started_at?: string | null; finished_at?: string | null; results: SimulationResult[]; configuration?: Record<string, unknown>; costs?: SimulationCosts; validation?: SimulationValidation };
 export type ResearchProvider = 'openai' | 'ollama' | 'lm_studio';
 export type ResearchReport = { symbol: string; analysis_date: string; generated_at: string; rating: string; verdict: 'Buy' | 'Hold' | 'Sell' | "Don't Buy" | null; provider: ResearchProvider; data_source: string; model: string; sections: Record<string, string>; position_context?: { positions: Array<{ ticker: string; quantity: string; average_price: string }>; unrealized_pl: string; quote_source: string; captured_at: string } | null; disclaimer: string };
 export type ResearchJob = { id: string; symbol: string; analysis_date: string; provider: ResearchProvider; scope: 'markets' | 'portfolio'; status: 'QUEUED' | 'RUNNING' | 'SUCCEEDED' | 'FAILED'; error: string | null; created_at: string; updated_at: string; report?: ResearchReport };

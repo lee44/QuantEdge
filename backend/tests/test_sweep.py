@@ -7,7 +7,7 @@ import pytest
 from app.api.simulations import SimulationRequest, _execute_simulation, _optimization_values
 from app.backtesting.engine import BacktestConfig, BacktestEngine
 from app.backtesting.metrics import calculate_metrics
-from app.backtesting.sweep import ema_parameter_grid, run_ema_sweep
+from app.backtesting.sweep import EmaParameters, ema_parameter_grid, run_ema_sweep, run_walk_forward_sweep
 from app.backtesting.walk_forward import walk_forward
 from app.api.simulations import serialize, serialize_parameters
 from app.domain import Bar, Side
@@ -106,6 +106,17 @@ def test_simulation_serializer_handles_slotted_metrics() -> None:
     assert serialized["equity_curve"]
 
 
+def test_simulation_serializer_exposes_full_activity_with_training_item() -> None:
+    """Expose both validation partitions for the requested-period activity view."""
+    start = datetime(2024, 1, 1, tzinfo=UTC)
+    bars = [Bar("AAA", start + timedelta(minutes=i), Decimal(str(10 + i)), Decimal(str(11 + i)), Decimal(str(9 + i)), Decimal(str(10 + i)), 100) for i in range(30)]
+    results = run_ema_sweep({"AAA": bars}, ema_parameter_grid([2], [5]), test_fraction=Decimal("0.3"))
+
+    serialized = serialize(results[1], results[0])
+
+    assert len(serialized["activity_trades"]) == len(results[0].backtest.trades) + len(results[1].backtest.trades)
+
+
 def test_simulation_parameter_serializer_handles_decimal() -> None:
     parameters = ema_parameter_grid([2], [5])[0]
 
@@ -145,6 +156,30 @@ def test_metrics_annualization_is_timeframe_aware() -> None:
     intraday = calculate_metrics([Decimal("100"), Decimal("101")], 0, 0, periods_per_year=252 * 390)
 
     assert intraday.annualized_return > daily.annualized_return
+
+
+def test_profit_factor_is_infinite_when_all_realized_trades_win() -> None:
+    """A strategy with no losses has an unbounded profit factor."""
+    result = BacktestEngine(BacktestConfig(initial_cash=Decimal("100"))).run(
+        {"AAA": _bars([10, 11, 12])}, _BuyThenSell()
+    )
+
+    assert result.metrics.profit_factor == Decimal("Infinity")
+
+
+def test_walk_forward_trade_count_is_completed_round_trips() -> None:
+    """Metrics trade count must not change to execution-leg count in sweeps."""
+    parameters = (EmaParameters(2, 5, Decimal("1")),)
+    results = run_walk_forward_sweep(
+        {"AAA": _bars(list(range(10, 30)))},
+        parameters,
+        BacktestConfig(initial_cash=Decimal("100")),
+        train_bars=5,
+        test_bars=5,
+    )
+
+    for item in results:
+        assert item.backtest.metrics.trade_count == len(item.backtest.realized_trades)
 
 
 def test_walk_forward_runs_only_the_held_out_window() -> None:

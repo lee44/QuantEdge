@@ -186,7 +186,7 @@ export default function BotsPage() {
                 strategyId === 'scheduled-investing' ? (
                 <label className={fieldLabelClass}>
                   <FieldLabel description='Target dollars per purchase. A current quote determines the whole-share order size; the market fill price may vary.'>Amount per purchase ($)</FieldLabel>
-                  <Input className='mt-2' type='number' min='0.01' step='0.01' value={investmentAmount} onChange={(e) => setInvestmentAmount(e.target.value)} />
+                    <span className='relative mt-2 block'><span className='pointer-events-none absolute inset-y-0 left-3 flex items-center text-sm text-[#7f91a5]'>$</span><Input className='pl-7' type='number' min='0.01' step='0.01' value={investmentAmount} onChange={(e) => setInvestmentAmount(e.target.value)} /></span>
                 </label>
                 ) : (
                 <div className='sm:col-span-2 grid grid-cols-2 gap-3'>

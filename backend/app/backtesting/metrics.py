@@ -155,7 +155,10 @@ def calculate_metrics(
     losses_pnl = [value for value in pnl if value < 0]
     gross_wins = sum(wins_pnl, Decimal("0"))
     gross_losses = abs(sum(losses_pnl, Decimal("0")))
-    profit_factor = gross_wins / gross_losses if gross_losses else gross_wins
+    # An absence of losing trades makes the ratio mathematically unbounded;
+    # preserving infinity lets optimizers rank a perfect result without
+    # confusing gross P&L with a profit factor.
+    profit_factor = gross_wins / gross_losses if gross_losses else (Decimal("Infinity") if gross_wins else Decimal("0"))
     value_at_risk = _historical_quantile(returns, Decimal("0.05")) if returns else Decimal("0")
     return PerformanceMetrics(
         total,
