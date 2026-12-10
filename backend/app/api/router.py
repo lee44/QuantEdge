@@ -227,6 +227,26 @@ async def change_bot(bot_id: str, action: str, request: Request, user: Authentic
     return _bot_read(record)
 
 
+@router.delete("/bots/{bot_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_bot(bot_id: str, request: Request, user: AuthenticatedUser = Depends(require_roles("ADMIN", "TRADER")), _csrf: None = Depends(csrf_protected)) -> None:
+    """Delete a stopped or running simulation bot owned by the user.
+
+    Args:
+        bot_id: Bot identifier.
+        request: HTTP request with the trading resolver.
+        user: Authenticated account owner.
+        _csrf: CSRF protection dependency.
+
+    Returns:
+        None after deleting the bot.
+    """
+    service = _trading(request, user)
+    if service.environment != "SIMULATION":
+        raise HTTPException(status_code=409, detail="Connected trading bots are unavailable until user-scoped worker routing is verified")
+    if not service.repository.delete_bot(user.id, bot_id):
+        raise HTTPException(status_code=404, detail="Bot not found")
+
+
 @router.put("/admin/users/{user_id}/risk-profile")
 async def set_risk_profile(
     user_id: str, payload: RiskProfileUpdate, request: Request, _admin: AuthenticatedUser = Depends(require_roles("ADMIN")), _csrf: None = Depends(csrf_protected)

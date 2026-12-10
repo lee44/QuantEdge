@@ -1,5 +1,5 @@
 'use client'
-import { Bell, Bot, ChartCandlestick, CircleDollarSign, LayoutDashboard, Settings, ShieldCheck, WalletCards, FlaskConical, Compass } from 'lucide-react'
+import { Bell, Bot, ChartCandlestick, CircleDollarSign, LayoutDashboard, Settings, ShieldCheck, WalletCards, FlaskConical, Compass, PanelLeftClose, PanelLeftOpen } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
@@ -44,6 +44,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
  */
 function AuthenticatedShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname()
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const account = useQuery({
     queryKey: ['account'],
     queryFn: api.account,
@@ -51,40 +52,47 @@ function AuthenticatedShell({ children }: { children: React.ReactNode }) {
   })
   const tradingMode = account.data?.trading_mode === 'LIVE' ? 'Live' : account.data?.trading_mode === 'PAPER' ? 'Paper' : account.data?.trading_mode === 'SIMULATION' ? 'Simulation' : 'Loading environment'
   return (
-    <div className='min-h-screen bg-[#070b11] text-[#e9f0f7] md:grid md:grid-cols-[230px_1fr] lg:grid-cols-[230px_1fr]'>
-      <aside className='sticky top-0 hidden h-screen flex-col border-r border-[#1d2a38] bg-[#080d14] px-3.5 py-6 md:flex lg:px-3.5'>
-        <div className='flex items-center gap-3 px-2 pb-8 lg:px-2'>
-          <span className='grid size-9 place-items-center rounded-[10px] border border-[#41e3d2] font-black text-[#38d6c7] shadow-[inset_0_0_14px_#38d6c722]'>Q</span>
-          <div className='lg:block md:hidden'>
+    <div className={cn('min-h-screen bg-[#070b11] text-[#e9f0f7] md:grid', sidebarCollapsed ? 'md:grid-cols-[72px_1fr]' : 'md:grid-cols-[230px_1fr]')}>
+      <aside className={cn('sticky top-0 hidden h-screen flex-col border-r border-[#1d2a38] bg-[#080d14] px-3.5 py-6 md:flex', sidebarCollapsed && 'px-2')}>
+        <div className={cn(sidebarCollapsed ? 'group relative mb-8 flex h-9 justify-center px-0' : 'flex items-center gap-3 px-2 pb-8')}>
+          <span className={cn('grid size-9 shrink-0 place-items-center rounded-[10px] border border-[#41e3d2] font-black text-[#38d6c7] shadow-[inset_0_0_14px_#38d6c722] transition-opacity duration-200', sidebarCollapsed && 'group-hover:opacity-0')}>
+            Q
+          </span>
+          {!sidebarCollapsed && <div className='min-w-0'>
             <strong className='block text-base'>QuantEdge</strong>
             <small className='mt-1 block text-xs tracking-[2px] text-[#7f91a5]'>AI TRADING</small>
-          </div>
+          </div>}
+          <Button variant='ghost' size='icon' className={cn('shrink-0 text-[#8da0b3] hover:bg-[#102521] hover:text-[#dffffc]', sidebarCollapsed ? 'pointer-events-none absolute inset-0 m-auto opacity-0 transition-opacity duration-200 group-hover:pointer-events-auto group-hover:opacity-100' : 'ml-auto')} onClick={() => setSidebarCollapsed((collapsed) => !collapsed)} aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'} title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}>
+            {sidebarCollapsed ? <PanelLeftOpen className='size-[17px]' /> : <PanelLeftClose className='size-[17px]' />}
+          </Button>
         </div>
         <nav className='grid gap-1' aria-label='Primary navigation'>
           {links.map(([href, label, Icon]) => (
             <Link
               key={href}
+              title={sidebarCollapsed ? label : undefined}
               className={cn(
-                'flex items-center gap-3 rounded-lg px-3 py-2.5 text-[#8da0b3] transition-colors hover:bg-[#102521] hover:text-[#dffffc] md:justify-center lg:justify-start',
+                'flex items-center gap-3 rounded-lg px-3 py-2.5 text-[#8da0b3] transition-colors hover:bg-[#102521] hover:text-[#dffffc]',
+                sidebarCollapsed && 'justify-center px-0',
                 pathname === href && 'border-l-2 border-[#38d6c7] bg-[#102521] text-[#dffffc]',
               )}
               href={href}
             >
               <Icon className='size-[17px] shrink-0' />
-              <span className='md:hidden lg:inline'>{label}</span>
+              {!sidebarCollapsed && <span>{label}</span>}
             </Link>
           ))}
         </nav>
-        <div className='mt-auto md:hidden lg:block'>
-          <Link className='flex items-center gap-3 rounded-lg px-3 py-2.5 text-[#8da0b3] hover:bg-[#102521] hover:text-[#dffffc]' href='/settings'>
-            <Settings className='size-[17px]' /> Settings
+        <div className='mt-auto grid gap-1'>
+          <Link title={sidebarCollapsed ? 'Settings' : undefined} className={cn('flex items-center gap-3 rounded-lg px-3 py-2.5 text-[#8da0b3] hover:bg-[#102521] hover:text-[#dffffc]', sidebarCollapsed && 'justify-center px-0')} href='/settings'>
+            <Settings className='size-[17px] shrink-0' /> {!sidebarCollapsed && 'Settings'}
           </Link>
         </div>
       </aside>
       <main className='min-w-0'>
-        <header className='sticky top-0 z-10 flex h-[66px] items-center justify-end border-b border-[#1d2a38] bg-[#080d14]/80 px-4 backdrop-blur-xl md:px-8'>
+        <header className='sticky top-0 z-10 flex h-[66px] items-center justify-between border-b border-[#1d2a38] bg-[#080d14]/80 px-4 backdrop-blur-xl md:px-8'>
+          <NavbarTickerSearch />
           <div className='flex min-w-0 items-center gap-2 md:gap-5'>
-            <NavbarTickerSearch />
             <span className='hidden text-xs tracking-[1.2px] text-[#aebbc8] md:inline'>
               <i className='mr-2 inline-block size-2 rounded-full bg-[#4ade80]' />
               {tradingMode}

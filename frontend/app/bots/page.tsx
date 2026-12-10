@@ -1,7 +1,7 @@
 'use client'
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Info } from 'lucide-react'
+import { Info, Trash2 } from 'lucide-react'
 import { AppShell } from '@/components/app-shell'
 import { PageSkeleton } from '@/components/page-skeleton'
 import { api } from '@/lib/api'
@@ -100,6 +100,11 @@ export default function BotsPage() {
   })
   const change = useMutation({
     mutationFn: ({ id, action }: { id: string; action: 'start' | 'stop' }) => api.changeBot(id, action),
+    onSuccess: () => client.invalidateQueries({ queryKey: ['bots'] }),
+    onError: (e: Error) => setError(e.message),
+  })
+  const remove = useMutation({
+    mutationFn: (id: string) => api.deleteBot(id),
     onSuccess: () => client.invalidateQueries({ queryKey: ['bots'] }),
     onError: (e: Error) => setError(e.message),
   })
@@ -283,7 +288,7 @@ export default function BotsPage() {
               <div>
                 {bots.data.map((bot) => (
                   <div
-                    className='grid grid-cols-[minmax(100px,1fr)_minmax(160px,2fr)_auto_auto] items-center gap-3 border-b border-[#17222e] py-3 text-xs text-[#7f91a5]'
+                    className='grid grid-cols-[minmax(100px,1fr)_minmax(160px,2fr)_auto_auto_auto] items-center gap-3 border-b border-[#17222e] py-3 text-xs text-[#7f91a5]'
                     key={bot.id}
                   >
                     <b className='text-[#e9f0f7]'>{bot.name}</b>
@@ -301,6 +306,9 @@ export default function BotsPage() {
                     </span>
                     <Button variant='secondary' size='sm' disabled={liveMode || account.isPending || account.isError} onClick={() => change.mutate({ id: bot.id, action: bot.status === 'RUNNING' ? 'stop' : 'start' })}>
                       {bot.status === 'RUNNING' ? 'Stop' : 'Start'}
+                    </Button>
+                    <Button variant='ghost' size='icon' aria-label={`Delete ${bot.name}`} title={`Delete ${bot.name}`} disabled={liveMode || account.isPending || account.isError || remove.isPending} onClick={() => { if (window.confirm(`Delete ${bot.name}?`)) remove.mutate(bot.id) }}>
+                      <Trash2 className='size-4' aria-hidden='true' />
                     </Button>
                   </div>
                 ))}

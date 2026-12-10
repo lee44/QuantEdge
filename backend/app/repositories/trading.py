@@ -148,6 +148,26 @@ class TradingRepository:
         with self.factory() as session:
             return list(session.scalars(select(BotRecord).where(BotRecord.status == "RUNNING", BotRecord.environment == self.environment)).all())
 
+    def delete_bot(self, user_id: str, bot_id: str) -> bool:
+        """Delete a bot owned by the user in this trading environment.
+
+        Args:
+            user_id: Bot owner.
+            bot_id: Bot identifier.
+
+        Returns:
+            True when a matching bot was deleted, otherwise False.
+        """
+        with self.factory.begin() as session:
+            result = session.execute(
+                delete(BotRecord).where(
+                    BotRecord.id == bot_id,
+                    BotRecord.user_id == user_id,
+                    BotRecord.environment == self.environment,
+                )
+            )
+            return result.rowcount > 0
+
     def update_bot_heartbeat(self, bot_id: str, state: str, error: str | None = None) -> None:
         with self.factory.begin() as session:
             record = session.get(BotRecord, bot_id)

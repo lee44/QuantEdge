@@ -233,6 +233,7 @@ export const api = {
   bots: () => request<Bot[]>("/bots"),
   createBot: (payload: object) => request<Bot>("/bots", { method: "POST", body: JSON.stringify(payload) }),
   changeBot: (id: string, action: "start" | "stop") => request<Bot>(`/bots/${id}/${action}`, { method: "POST" }),
+  deleteBot: (id: string) => request<void>(`/bots/${id}`, { method: "DELETE" }),
   simulations: (offset = 0, limit = 50) => request<SimulationSummary[]>(`/simulations?offset=${offset}&limit=${limit}`),
   runSimulation: (payload: SimulationRequest) => request<SimulationJob | SimulationRun>("/simulations/ema", {
     method: "POST", body: JSON.stringify(payload),
