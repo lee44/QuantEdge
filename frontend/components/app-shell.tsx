@@ -2,11 +2,13 @@
 import { Bell, Bot, ChartCandlestick, CircleDollarSign, LayoutDashboard, Settings, ShieldCheck, WalletCards, FlaskConical, Compass } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
 import Link from 'next/link'
-import { usePathname } from 'next/navigation'
+import { usePathname, useRouter } from 'next/navigation'
 import { AuthGate } from '@/components/auth-gate'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
 import { api } from '@/lib/api'
+import { useEffect, useState } from 'react'
 const links = [
   ['/', 'Overview', LayoutDashboard],
   ['/markets', 'Markets', ChartCandlestick],
@@ -81,7 +83,8 @@ function AuthenticatedShell({ children }: { children: React.ReactNode }) {
       </aside>
       <main className='min-w-0'>
         <header className='sticky top-0 z-10 flex h-[66px] items-center justify-end border-b border-[#1d2a38] bg-[#080d14]/80 px-4 backdrop-blur-xl md:px-8'>
-          <div className='flex items-center gap-2 md:gap-5'>
+          <div className='flex min-w-0 items-center gap-2 md:gap-5'>
+            <NavbarTickerSearch />
             <span className='hidden text-xs tracking-[1.2px] text-[#aebbc8] md:inline'>
               <i className='mr-2 inline-block size-2 rounded-full bg-[#4ade80]' />
               {tradingMode}
@@ -94,6 +97,87 @@ function AuthenticatedShell({ children }: { children: React.ReactNode }) {
         </header>
         {children}
       </main>
+    </div>
+  )
+}
+
+/** Search Alpaca tickers from the shared navigation and open their Markets view.
+ *
+ * Returns:
+ *   Navbar ticker search control.
+ */
+function NavbarTickerSearch() {
+  const router = useRouter()
+  const [query, setQuery] = useState('')
+  const [searchQuery, setSearchQuery] = useState('')
+  const [open, setOpen] = useState(false)
+  const [activeSuggestion, setActiveSuggestion] = useState(0)
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSearchQuery(query.trim().toUpperCase()), 300)
+    return () => window.clearTimeout(timer)
+  }, [query])
+
+  const assets = useQuery({
+    queryKey: ['navbar-alpaca-assets', searchQuery],
+    queryFn: () => api.searchAssets(searchQuery),
+    enabled: open && searchQuery.length > 0,
+    staleTime: 60_000,
+  })
+  const suggestions = assets.data?.assets ?? []
+
+  const selectAsset = (symbol: string) => {
+    setOpen(false)
+    setQuery(symbol)
+    router.push(`/markets?symbol=${encodeURIComponent(symbol)}`)
+  }
+
+  return (
+    <div className='relative w-40 min-w-0 sm:w-56'>
+      <Input
+        aria-label='Search Alpaca tickers from navigation'
+        aria-autocomplete='list'
+        aria-controls='navbar-ticker-suggestions'
+        aria-expanded={open && query.trim().length > 0}
+        className='h-9 border-[#1d2a38] bg-[#0a1119] text-sm'
+        placeholder='Search tickers'
+        role='combobox'
+        value={query}
+        onFocus={() => setOpen(true)}
+        onChange={(event) => {
+          setQuery(event.target.value.toUpperCase())
+          setActiveSuggestion(0)
+          setOpen(true)
+        }}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape') setOpen(false)
+          if (event.key === 'ArrowDown' && suggestions.length) {
+            event.preventDefault()
+            setActiveSuggestion((index) => (index + 1) % suggestions.length)
+          }
+          if (event.key === 'ArrowUp' && suggestions.length) {
+            event.preventDefault()
+            setActiveSuggestion((index) => (index - 1 + suggestions.length) % suggestions.length)
+          }
+          if (event.key === 'Enter' && suggestions.length) {
+            event.preventDefault()
+            selectAsset(suggestions[activeSuggestion]?.symbol ?? suggestions[0].symbol)
+          }
+        }}
+      />
+      {open && query.trim() && (
+        <div id='navbar-ticker-suggestions' role='listbox' className='absolute right-0 top-10 z-50 max-h-64 w-80 overflow-y-auto rounded-md border border-[#1d2a38] bg-[#0a1119] p-1 shadow-xl'>
+          {assets.isFetching && <p className='p-3 text-sm text-[#7f91a5]'>Searching Alpaca assets…</p>}
+          {!assets.isFetching && !assets.isError && !suggestions.length && <p className='p-3 text-sm text-[#7f91a5]'>No matching Alpaca tickers.</p>}
+          {assets.isError && <p className='p-3 text-sm text-[#fecdd3]'>{assets.error.message}</p>}
+          {suggestions.map((asset, index) => (
+            <button key={asset.symbol} type='button' role='option' aria-selected={index === activeSuggestion} className={`flex w-full gap-3 rounded px-3 py-2 text-left text-sm hover:bg-[#15302c] ${index === activeSuggestion ? 'bg-[#15302c]' : ''}`} onClick={() => selectAsset(asset.symbol)}>
+              <strong className='min-w-16 text-[#38d6c7]'>{asset.symbol}</strong>
+              <span className='truncate text-[#a8b7c5]'>{asset.name}</span>
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   )
 }

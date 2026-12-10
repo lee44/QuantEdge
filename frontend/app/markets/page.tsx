@@ -1,5 +1,6 @@
 'use client'
 import { useEffect, useState } from 'react'
+import { useSearchParams } from 'next/navigation'
 import { AppShell } from '@/components/app-shell'
 import { MarketBrowser } from '@/components/market-browser'
 import { PageSkeleton } from '@/components/page-skeleton'
@@ -11,17 +12,18 @@ import { PageSkeleton } from '@/components/page-skeleton'
  *   The Markets page with its selected ticker.
  */
 export default function MarketsPage() {
+  const searchParams = useSearchParams()
   const [query, setQuery] = useState('')
   const [selectedSymbol, setSelectedSymbol] = useState<string | null>(null)
   const [hydrated, setHydrated] = useState(false)
   useEffect(() => {
-    const stored = new URLSearchParams(window.location.search).get('symbol') ?? window.sessionStorage.getItem('quantedge:last-market-symbol')
+    const stored = searchParams.get('symbol') ?? window.sessionStorage.getItem('quantedge:last-market-symbol')
     if (stored && /^[A-Za-z0-9][A-Za-z0-9.\-]{0,19}$/.test(stored)) {
       setQuery(stored.toUpperCase())
       setSelectedSymbol(stored.toUpperCase())
     }
     setHydrated(true)
-  }, [])
+  }, [searchParams])
   /**
    * Remember the selected ticker so an active research job is easy to reopen.
    *
