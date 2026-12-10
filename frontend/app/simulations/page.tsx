@@ -778,7 +778,7 @@ export default function SimulationsPage() {
                     return (
                       <div
                         key={item.id}
-                        className='grid gap-3 rounded-lg border border-[#1d2a38] bg-[#0b131d] p-3.5 text-xs transition-colors hover:border-[#38d6c788] hover:bg-[#102421] sm:grid-cols-[minmax(0,1fr)_auto] sm:items-start'
+                        className='group grid gap-3 rounded-lg border border-[#1d2a38] bg-[#0b131d] p-3.5 text-xs transition-colors hover:border-[#38d6c788] hover:bg-[#102421] sm:grid-cols-[minmax(0,1fr)_auto] sm:items-start'
                       >
                         <div className='min-w-0'>
                           <div className='flex min-w-0 items-center gap-2'>
@@ -786,6 +786,17 @@ export default function SimulationsPage() {
                             <span className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide ${isRunning ? 'border-[#f2d28c66] bg-[#2a2415] text-[#f2d28c]' : isFailed ? 'border-[#f07f7f66] bg-[#2a1518] text-[#ffb5b5]' : 'border-[#38d6c766] bg-[#102a28] text-[#7ff3e7]'}`}>
                               {isRunning ? 'In progress' : isFailed ? 'Failed' : 'Complete'}
                             </span>
+                            <Button
+                              type='button'
+                              variant='ghost'
+                              size='icon'
+                              className='size-7 shrink-0 text-[#f2a6a6] opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 hover:text-[#ffb5b5]'
+                              aria-label={`Delete ${item.name}`}
+                              title='Delete simulation'
+                              onClick={() => setDeleteRequest({ id: item.id, name: item.name })}
+                            >
+                              <Trash2 />
+                            </Button>
                           </div>
                           <div className='mt-2 text-[#7f91a5]'>
                             {isRunning ? (
@@ -814,7 +825,6 @@ export default function SimulationsPage() {
                                 <span className='rounded-md border border-[#294052] bg-[#101c28] px-2 py-1'>
                                   {item.start_date || item.end_date ? `${item.start_date ?? 'Beginning'} – ${item.end_date ?? 'Latest'}` : 'Date range unavailable'} · {simulationDuration(item.start_date, item.end_date)} market data
                                 </span>
-                                <span className='rounded-md border border-[#294052] bg-[#101c28] px-2 py-1'>Runtime {simulationRuntime(item.started_at, item.finished_at)}</span>
                               </div>
                             )}
                             <div className='mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[#38d6c7]'>
@@ -823,7 +833,22 @@ export default function SimulationsPage() {
                           </div>
                         </div>
                         <div className='flex items-center justify-between gap-3 sm:flex-col sm:items-end'>
-                          <span className='text-[11px] text-[#7f91a5]'>{new Date(item.created_at).toLocaleString()}</span>
+                          <div className='flex flex-wrap items-start justify-end gap-3 text-[11px] text-[#7f91a5]'>
+                            <div className='text-right'>
+                              <div className='text-[10px] uppercase tracking-wide text-[#607489]'>Created</div>
+                              <div className='text-white'>{new Date(item.created_at).toLocaleString()}</div>
+                            </div>
+                            <div className='text-right'>
+                              <div className='text-[10px] uppercase tracking-wide text-[#607489]'>Completed</div>
+                              <div className='text-white'>{item.finished_at ? new Date(item.finished_at).toLocaleString() : 'In progress'}</div>
+                            </div>
+                            <div className='text-right'>
+                              <div className='text-[10px] uppercase tracking-wide text-[#607489]'>Duration</div>
+                              <div className='tabular-nums text-[#dffffc]'>
+                                {simulationRuntime(item.started_at, item.finished_at, isRunning ? currentTime : undefined)}
+                              </div>
+                            </div>
+                          </div>
                           <div className='flex shrink-0 items-center gap-1'>
                           {!isRunning && (
                             !isFailed && (
@@ -832,17 +857,6 @@ export default function SimulationsPage() {
                               </Button>
                             )
                           )}
-                          <Button
-                            type='button'
-                            variant='ghost'
-                            size='icon'
-                            className='size-8 text-[#f2a6a6] hover:text-[#ffb5b5]'
-                            aria-label={`Delete ${item.name}`}
-                            title='Delete simulation'
-                            onClick={() => setDeleteRequest({ id: item.id, name: item.name })}
-                          >
-                            <Trash2 />
-                          </Button>
                           </div>
                         </div>
                       </div>
