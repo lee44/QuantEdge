@@ -1,5 +1,5 @@
 'use client'
-import { Bell, Bot, ChartCandlestick, CircleDollarSign, LayoutDashboard, Settings, ShieldCheck, WalletCards, FlaskConical, Compass, PanelLeftClose, PanelLeftOpen } from 'lucide-react'
+import { Bell, Bot, ChartCandlestick, CircleDollarSign, LayoutDashboard, Settings, ShieldCheck, WalletCards, FlaskConical, Compass, Star, PanelLeftClose, PanelLeftOpen } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
@@ -12,6 +12,7 @@ import { useEffect, useState } from 'react'
 const links = [
   ['/', 'Overview', LayoutDashboard],
   ['/markets', 'Markets', ChartCandlestick],
+  ['/watchlist', 'Watchlist', Star],
   ['/discover', 'Discover', Compass],
   ['/portfolio', 'Portfolio', WalletCards],
   ['/orders', 'Orders', CircleDollarSign],
@@ -52,13 +53,13 @@ function AuthenticatedShell({ children }: { children: React.ReactNode }) {
   })
   const tradingMode = account.data?.trading_mode === 'LIVE' ? 'Live' : account.data?.trading_mode === 'PAPER' ? 'Paper' : account.data?.trading_mode === 'SIMULATION' ? 'Simulation' : 'Loading environment'
   return (
-    <div className={cn('min-h-screen bg-[#070b11] text-[#e9f0f7] md:grid', sidebarCollapsed ? 'md:grid-cols-[72px_1fr]' : 'md:grid-cols-[230px_1fr]')}>
-      <aside className={cn('sticky top-0 hidden h-screen flex-col border-r border-[#1d2a38] bg-[#080d14] px-3.5 py-6 md:flex', sidebarCollapsed && 'px-2')}>
+    <div className={cn('min-h-screen bg-[#070b11] text-[#e9f0f7] md:grid md:transition-[grid-template-columns] md:duration-300 md:ease-in-out', sidebarCollapsed ? 'md:grid-cols-[72px_1fr]' : 'md:grid-cols-[230px_1fr]')}>
+      <aside className={cn('sticky top-0 hidden h-screen flex-col overflow-hidden border-r border-[#1d2a38] bg-[#080d14] px-3.5 py-6 md:flex md:transition-[padding] md:duration-300 md:ease-in-out', sidebarCollapsed && 'px-2')}>
         <div className={cn(sidebarCollapsed ? 'group relative mb-8 flex h-9 justify-center px-0' : 'flex items-center gap-3 px-2 pb-8')}>
           <span className={cn('grid size-9 shrink-0 place-items-center rounded-[10px] border border-[#41e3d2] font-black text-[#38d6c7] shadow-[inset_0_0_14px_#38d6c722] transition-opacity duration-200', sidebarCollapsed && 'group-hover:opacity-0')}>
             Q
           </span>
-          {!sidebarCollapsed && <div className='min-w-0'>
+          {!sidebarCollapsed && <div className='min-w-0 animate-in fade-in duration-200'>
             <strong className='block text-base'>QuantEdge</strong>
             <small className='mt-1 block text-xs tracking-[2px] text-[#7f91a5]'>AI TRADING</small>
           </div>}
