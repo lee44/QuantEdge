@@ -236,6 +236,22 @@ class SimulationExperimentRecord(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
 
 
+class SimulationReviewRecord(Base):
+    """Persist an authenticated user's AI review for a simulation variation."""
+
+    __tablename__ = "simulation_reviews"
+    __table_args__ = (UniqueConstraint("user_id", "simulation_id", "variation_key", name="uq_simulation_reviews_variation"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    simulation_id: Mapped[str] = mapped_column(ForeignKey("simulation_experiments.id", ondelete="CASCADE"), index=True)
+    variation_key: Mapped[str] = mapped_column(String(120))
+    review_markdown: Mapped[str] = mapped_column(Text)
+    provider: Mapped[str] = mapped_column(String(20))
+    model: Mapped[str] = mapped_column(String(200))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
 class ResearchJobRecord(Base):
     __tablename__ = "research_jobs"
     __table_args__ = (

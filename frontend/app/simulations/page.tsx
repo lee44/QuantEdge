@@ -1,6 +1,8 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
+import ReactMarkdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
 import {
   ArrowLeft,
   ChevronsLeft,
@@ -12,6 +14,7 @@ import {
   Expand,
   FlaskConical,
   Info,
+  LoaderCircle,
   Minimize2,
   Play,
   Plus,
@@ -83,6 +86,7 @@ type SimulationRun = {
   costs?: { commission: string; slippage_bps: string; assumptions?: string | null }
   validation?: { method: string; test_fraction: number; train_fraction?: number; test_window?: number; step_size?: number }
 }
+type SimulationVariation = SimulationRun['results'][number]
 
 const strategyLabels: Record<string, string> = Object.fromEntries(strategies.map(([id, label]) => [id, label]))
 
@@ -176,8 +180,8 @@ function simulationDuration(startDate?: string | null, endDate?: string | null) 
 }
 
 /** Return elapsed wall-clock time for a completed simulation job. */
-function simulationRuntime(startedAt?: string | null, finishedAt?: string | null, currentTime = Date.now()) {
-  if (!startedAt) return 'Runtime unavailable'
+function simulationRuntime(startedAt?: string | null, finishedAt?: string | null, currentTime = Date.now(), inProgress = false) {
+  if (!startedAt) return inProgress ? 'Starting…' : 'Runtime unavailable'
   const elapsedMilliseconds = (finishedAt ? new Date(finishedAt).getTime() : currentTime) - new Date(startedAt).getTime()
   if (!Number.isFinite(elapsedMilliseconds) || elapsedMilliseconds < 0) return 'Runtime unavailable'
   if (elapsedMilliseconds < 1000) return `${elapsedMilliseconds} ms`
@@ -425,6 +429,7 @@ export default function SimulationsPage() {
   const [simulationLoading, setSimulationLoading] = useState(false)
   const [simulationHistory, setSimulationHistory] = useState<SimulationSummary[]>([])
   const [expandedResults, setExpandedResults] = useState<Set<string>>(new Set())
+  const [variationExplanations, setVariationExplanations] = useState<Record<string, { explanation?: string; provider?: string; model?: string; loading?: boolean; error?: string }>>({})
   const [resultsDialogOpen, setResultsDialogOpen] = useState(false)
   const [resultsDialogFullscreen, setResultsDialogFullscreen] = useState(false)
   const [deleteRequest, setDeleteRequest] = useState<{ id: string; name: string } | null>(null)
@@ -439,6 +444,17 @@ export default function SimulationsPage() {
   const [historyError, setHistoryError] = useState('')
   const [pollingJobId, setPollingJobId] = useState<string | null>(null)
   const [currentTime, setCurrentTime] = useState(() => Date.now())
+
+  useEffect(() => {
+    if (!simulation?.id) return
+    api.simulationReviews(simulation.id).then((reviews) => {
+      setVariationExplanations((current) => ({
+        ...current,
+        ...Object.fromEntries(reviews.map((review) => [review.variation_key, { explanation: review.review_markdown, provider: review.provider, model: review.model }])),
+      }))
+    }).catch(() => undefined)
+  }, [simulation?.id])
+
   const hoverFrame = useRef<number | null>(null)
   const dateRangeWarning = !startDate || !endDate || new Date(`${endDate}T00:00:00`).getTime() - new Date(`${startDate}T00:00:00`).getTime() > 30 * 24 * 60 * 60 * 1000
   const periodsValid = draftStrategy?.[0] !== 'ema-trend' && draftStrategy?.[0] !== 'sma-crossover' || fastPeriods.every((fast) => slowPeriods.every((slow) => Number(slow) > Number(fast)))
@@ -600,6 +616,38 @@ export default function SimulationsPage() {
       else next.add(resultKey)
       return next
     })
+  }
+
+  async function explainVariation(resultKey: string, item: SimulationVariation) {
+    /** Generate and persist the latest AI review for one variation.
+
+     * Args:
+     *   resultKey: Stable variation key used to replace its saved review.
+     *   item: Simulation variation sent to the explanation service.
+     *
+     * Returns:
+     *   A promise that resolves after the generated review is saved.
+     */
+    setVariationExplanations((current) => ({ ...current, [resultKey]: { loading: true } }))
+    try {
+      const result = await api.explainSimulation({
+        strategy_id: simulation?.strategy_id ?? 'simulation',
+        parameters: item.parameters ?? {},
+        metrics: item.metrics,
+        training_metrics: item.training_metrics,
+      })
+      if (simulation?.id) {
+        await api.saveSimulationReview(simulation.id, {
+          variation_key: resultKey,
+          review_markdown: result.explanation,
+          provider: result.provider,
+          model: result.model,
+        })
+      }
+      setVariationExplanations((current) => ({ ...current, [resultKey]: { explanation: result.explanation, provider: result.provider, model: result.model } }))
+    } catch (requestError) {
+      setVariationExplanations((current) => ({ ...current, [resultKey]: { error: requestError instanceof Error ? requestError.message : 'Unable to explain this variation' } }))
+    }
   }
 
   /** Load a saved simulation and open its results dialog while variations are fetched.
@@ -799,25 +847,7 @@ export default function SimulationsPage() {
                             </Button>
                           </div>
                           <div className='mt-2 text-[#7f91a5]'>
-                            {isRunning ? (
-                              <div className='text-[#f2d28c]'>
-                                <span className='block'>
-                                  {item.progress?.stage ?? 'Simulation in progress'}
-                                </span>
-                                <span className='mt-2 flex w-full items-center gap-3'>
-                                  <span
-                                    className='block h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-[#1d2a38]'
-                                    aria-label={`Simulation progress ${Math.round(item.progress?.percent ?? 0)} percent`}
-                                  >
-                                    <span
-                                      className='block h-full rounded-full bg-[#38d6c7] transition-[width]'
-                                      style={{ width: `${Math.min(100, Math.max(0, item.progress?.percent ?? 0))}%` }}
-                                    />
-                                  </span>
-                                  <span className='shrink-0 tabular-nums text-[#dffffc]'>{Math.round(item.progress?.percent ?? 0)}% · {simulationRuntime(item.started_at, item.finished_at, currentTime)}</span>
-                                </span>
-                              </div>
-                            ) : isFailed ? (
+                            {!isRunning && (isFailed ? (
                               <span className='text-[#ffb5b5]'>Simulation failed{item.error ? `: ${item.error}` : '. Review the configuration and try again.'}</span>
                             ) : (
                               <div className='flex flex-wrap gap-2'>
@@ -826,28 +856,53 @@ export default function SimulationsPage() {
                                   {item.start_date || item.end_date ? `${item.start_date ?? 'Beginning'} – ${item.end_date ?? 'Latest'}` : 'Date range unavailable'} · {simulationDuration(item.start_date, item.end_date)} market data
                                 </span>
                               </div>
-                            )}
-                            <div className='mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[#38d6c7]'>
-                              {strategyLabels[item.strategy_id] ?? item.strategy_id}
+                            ))}
+                            <div className='mt-2 flex items-center gap-2 text-xs'>
+                              <span className='text-[#607489]'>Strategy</span>
+                              <span className='text-[#d7e2ec]'>·</span>
+                              <span className='font-medium text-[#7ff3e7]'>
+                                {strategyLabels[item.strategy_id] ?? item.strategy_id}
+                              </span>
                             </div>
                           </div>
                         </div>
-                        <div className='flex items-center justify-between gap-3 sm:flex-col sm:items-end'>
+                        {isRunning && (
+                          <div className='text-[#f2d28c] sm:col-span-2 sm:row-start-2'>
+                            <span className='block'>{item.progress?.stage ?? 'Simulation in progress'}</span>
+                            <span className='mt-2 flex w-full items-center gap-3'>
+                              <span
+                                className='block h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-[#1d2a38]'
+                                aria-label={`Simulation progress ${Math.round(item.progress?.percent ?? 0)} percent`}
+                              >
+                                <span
+                                  className='block h-full rounded-full bg-[#38d6c7] transition-[width]'
+                                  style={{ width: `${Math.min(100, Math.max(0, item.progress?.percent ?? 0))}%` }}
+                                />
+                              </span>
+                              <span className='shrink-0 tabular-nums text-[#dffffc]'>{Math.round(item.progress?.percent ?? 0)}% · {simulationRuntime(item.started_at, item.finished_at, currentTime, true)}</span>
+                            </span>
+                          </div>
+                        )}
+                        <div className='flex items-center justify-between gap-3 sm:col-start-2 sm:row-start-1 sm:flex-col sm:items-end'>
                           <div className='flex flex-wrap items-start justify-end gap-3 text-[11px] text-[#7f91a5]'>
                             <div className='text-right'>
                               <div className='text-[10px] uppercase tracking-wide text-[#607489]'>Created</div>
                               <div className='text-white'>{new Date(item.created_at).toLocaleString()}</div>
                             </div>
-                            <div className='text-right'>
-                              <div className='text-[10px] uppercase tracking-wide text-[#607489]'>Completed</div>
-                              <div className='text-white'>{item.finished_at ? new Date(item.finished_at).toLocaleString() : 'In progress'}</div>
-                            </div>
-                            <div className='text-right'>
-                              <div className='text-[10px] uppercase tracking-wide text-[#607489]'>Duration</div>
-                              <div className='tabular-nums text-[#dffffc]'>
-                                {simulationRuntime(item.started_at, item.finished_at, isRunning ? currentTime : undefined)}
-                              </div>
-                            </div>
+                            {!isRunning && (
+                              <>
+                                <div className='text-right'>
+                                  <div className='text-[10px] uppercase tracking-wide text-[#607489]'>Completed</div>
+                                  <div className='text-white'>{item.finished_at ? new Date(item.finished_at).toLocaleString() : 'Unavailable'}</div>
+                                </div>
+                                <div className='text-right'>
+                                  <div className='text-[10px] uppercase tracking-wide text-[#607489]'>Duration</div>
+                                  <div className='tabular-nums text-[#dffffc]'>
+                                    {simulationRuntime(item.started_at, item.finished_at)}
+                                  </div>
+                                </div>
+                              </>
+                            )}
                           </div>
                           <div className='flex shrink-0 items-center gap-1'>
                           {!isRunning && (
@@ -964,10 +1019,14 @@ export default function SimulationsPage() {
                     const firstVisiblePage = Math.max(0, Math.min(tradePage - 2, tradePageCount - 5))
                     const pageNumbers = Array.from({ length: Math.min(5, tradePageCount) }, (_, index) => firstVisiblePage + index)
                     const visibleTrades = tableTrades.slice(tradePage * tradesPerPage, (tradePage + 1) * tradesPerPage)
-                    const chartPrices = [...chartTrades.map(({ price }) => price), ...chartBenchmark.map(({ price }) => price)]
-                    const chartMinPrice = chartPrices.length ? Math.min(...chartPrices) : 0
-                    const chartMaxPrice = chartPrices.length ? Math.max(...chartPrices) : 1
-                    const chartPriceRange = Math.max(chartMaxPrice - chartMinPrice, chartMaxPrice * 0.002, 0.01)
+                    const firstTradePrice = chartTrades[0]?.price ?? 0
+                    const firstBenchmarkPrice = chartBenchmark[0]?.price ?? 0
+                    const indexedTradePrices = chartTrades.map(({ price }) => (firstTradePrice ? (price / firstTradePrice) * 100 : 100))
+                    const indexedBenchmarkPrices = chartBenchmark.map(({ price }) => (firstBenchmarkPrice ? (price / firstBenchmarkPrice) * 100 : 100))
+                    const chartPrices = [...indexedTradePrices, ...indexedBenchmarkPrices]
+                    const chartMinPrice = chartPrices.length ? Math.min(...chartPrices) : 99
+                    const chartMaxPrice = chartPrices.length ? Math.max(...chartPrices) : 101
+                    const chartPriceRange = Math.max(chartMaxPrice - chartMinPrice, 0.2)
                     const chartY = (price: number) => 310 - ((price - chartMinPrice) / chartPriceRange) * 260
                     const plotLeft = 48
                     const plotRight = 1192
@@ -983,8 +1042,26 @@ export default function SimulationsPage() {
                             <span className='ml-2 text-[#7f91a5]'>short / long {simulation.strategy_id === 'sma-crossover' ? 'SMA' : 'EMA'}</span>
                           </span>
                           <div className='flex items-center gap-2'>
-                            {item.training_metrics ? <span className='text-[#7f91a5]'>Train Sharpe {formatSimulationMetric('sharpe_ratio', item.training_metrics.sharpe_ratio)}</span> : null}
-                            <span className='text-[#38d6c7]'>Sharpe {formatSimulationMetric('sharpe_ratio', item.metrics.sharpe_ratio)}</span>
+                            {item.training_metrics ? (
+                              <span className='flex items-center gap-1 text-[#7f91a5]'>
+                                <InfoLabel label='Train Sharpe' description='Risk-adjusted performance on the historical training partition used to explore strategy parameters.' />
+                                {formatSimulationMetric('sharpe_ratio', item.training_metrics.sharpe_ratio)}
+                              </span>
+                            ) : null}
+                            <span className='flex items-center gap-1 border-l border-[#294052] pl-2 text-[#38d6c7]'>
+                              <InfoLabel label='Test Sharpe' description='Risk-adjusted performance on later held-out data, used to assess how the strategy generalizes.' />
+                              {formatSimulationMetric('sharpe_ratio', item.metrics.sharpe_ratio)}
+                            </span>
+                            <Button
+                              type='button'
+                              variant='secondary'
+                              size='sm'
+                              className='ml-2 h-7 px-2 text-[11px]'
+                              disabled={variationExplanations[resultKey]?.loading}
+                              onClick={() => explainVariation(resultKey, item)}
+                            >
+                              {variationExplanations[resultKey]?.loading ? 'Explaining…' : 'Explain with AI'}
+                            </Button>
                             <Button
                               type='button'
                               variant='ghost'
@@ -1003,70 +1080,131 @@ export default function SimulationsPage() {
                         </div>
                         {expanded && (
                           <>
-                            <div className='mb-3 rounded-md border border-[#294052] bg-[#101c28] p-3 text-[11px] text-[#b9c8d5]'>
-                              <div className='mb-2 font-semibold text-white'>Train vs held-out test</div>
+                            {variationExplanations[resultKey]?.error && <p className='mb-3 text-[11px] text-[#ffb5b5]'>{variationExplanations[resultKey]?.error}</p>}
+                            {variationExplanations[resultKey]?.loading && (
+                              <div className='mt-3 mb-3 rounded-md border border-[#294052] bg-[#101c28] p-3 text-sm text-[#b9c8d5]'>
+                                <div className='flex items-center gap-2 font-semibold text-white'>
+                                  <LoaderCircle className='size-4 animate-spin text-[#38d6c7]' />
+                                  AI Strategy Review
+                                </div>
+                                <p className='mt-2 text-[11px] text-[#7f91a5]'>Analyzing this variation’s parameters and train/test performance…</p>
+                              </div>
+                            )}
+                            {variationExplanations[resultKey]?.explanation && (
+                              <details open className='research-markdown mt-3 mb-3 rounded-md border border-[#294052] bg-[#101c28] p-3 text-sm text-[#b9c8d5]'>
+                                <summary className='flex list-none cursor-pointer items-center justify-between text-sm font-semibold text-white'>
+                                  AI Strategy Review
+                                  <span className='flex items-center gap-2'>
+                                    <button type='button' className='inline-flex size-7 items-center justify-center rounded text-[#7f91a5] hover:bg-[#162733] hover:text-white' aria-label='Expand or collapse AI Strategy Review' onClick={(event) => { event.preventDefault(); const details = event.currentTarget.closest('details'); if (details) details.open = !details.open }}>
+                                      <ChevronDown className='size-4' />
+                                    </button>
+                                  </span>
+                                </summary>
+                                <ReactMarkdown
+                                  remarkPlugins={[remarkGfm]}
+                                  components={{
+                                    p: ({ children }) => {
+                                      const text = String(children)
+                                      const verdict = text.match(/Final verdict\s*:\s*(Good candidate|Needs caution|Not convincing)/i)?.[1]?.toLowerCase()
+                                      const color = verdict === 'good candidate' ? 'text-[#75e6a5]' : verdict === 'needs caution' ? 'text-[#f2d28c]' : verdict === 'not convincing' ? 'text-[#ff9f9f]' : undefined
+                                      return <p className={color ? `font-semibold ${color}` : undefined}>{children}</p>
+                                    },
+                                  }}
+                                >
+                                  {variationExplanations[resultKey]?.explanation}
+                                </ReactMarkdown>
+                              </details>
+                            )}
+                            <details className='mt-3 mb-3 rounded-md border border-[#294052] bg-[#101c28] p-3 text-[11px] text-[#b9c8d5]'>
+                              <summary className='flex list-none cursor-pointer items-center justify-between text-sm font-semibold text-white'>
+                                <InfoLabel label='Train vs held-out test' description='The held-out partition is untouched during selection; compare it with training to spot overfitting.' />
+                                <button type='button' className='inline-flex size-7 items-center justify-center rounded text-[#7f91a5] hover:bg-[#162733] hover:text-white' aria-label='Expand or collapse train versus held-out test' onClick={(event) => { event.preventDefault(); const details = event.currentTarget.closest('details'); if (details) details.open = !details.open }}>
+                                  <ChevronDown className='size-4' />
+                                </button>
+                              </summary>
                               <div className='grid gap-2 sm:grid-cols-3'>
                                 <span>
-                                  Train Sharpe{' '}
+                                  <InfoLabel label='Train Sharpe' description='Risk-adjusted performance on the historical training partition used to explore strategy parameters.' />{' '}
                                   <strong className='text-white'>{item.training_metrics?.sharpe_ratio ? formatSimulationMetric('sharpe_ratio', item.training_metrics.sharpe_ratio) : '—'}</strong>
                                 </span>
-                                <span>
-                                  Test Sharpe <strong className='text-white'>{item.metrics.sharpe_ratio ? formatSimulationMetric('sharpe_ratio', item.metrics.sharpe_ratio) : '—'}</strong>
+                                <span className='border-l border-[#294052] pl-2'>
+                                  <InfoLabel label='Test Sharpe' description='Risk-adjusted performance on later held-out data, used to assess how the strategy generalizes.' />{' '}
+                                  <strong className='text-white'>{item.metrics.sharpe_ratio ? formatSimulationMetric('sharpe_ratio', item.metrics.sharpe_ratio) : '—'}</strong>
                                 </span>
-                                <span>
+                                <span className='border-l border-[#294052] pl-2'>
                                   Test return{' '}
                                   <strong className='text-white'>{item.metrics.total_return ? `${(Number(item.metrics.total_return) * 100).toFixed(2)}%` : '—'}</strong>
                                 </span>
                               </div>
-                              <p className='mt-2 text-[#7f91a5]'>The held-out partition is untouched during selection; compare it with training to spot overfitting.</p>
-                            </div>
-                            <div className='mt-3 grid grid-cols-2 gap-2 text-[#b9c8d5] sm:grid-cols-3'>
+                            </details>
+                            <details className='mt-3 rounded-md border border-[#294052] bg-[#101c28] p-3'>
+                              <summary className='flex list-none cursor-pointer items-center justify-between text-sm font-semibold text-white'>
+                                Statistics
+                                <button type='button' className='inline-flex size-7 items-center justify-center rounded text-[#7f91a5] hover:bg-[#162733] hover:text-white' aria-label='Expand or collapse statistics' onClick={(event) => { event.preventDefault(); const details = event.currentTarget.closest('details'); if (details) details.open = !details.open }}>
+                                  <ChevronDown className='size-4' />
+                                </button>
+                              </summary>
+                              <div className='grid grid-cols-2 gap-2 text-[#b9c8d5] sm:grid-cols-3'>
                               <span>
-                                <InfoLabel label='Total return' description='The overall percentage gain or loss across the simulation period.' />{' '}
+                                <InfoLabel label='Total return' description='The net percentage gain or loss from the starting equity to the ending equity over this held-out test period, after the configured trading costs.' />{' '}
                                 <strong className='ml-1 rounded bg-[#162733] px-1.5 py-0.5 text-white'>{formatSimulationMetric('total_return', item.metrics.total_return)}</strong>
                               </span>
                               <span>
-                                <InfoLabel label='Annualized' description='The return expressed as an equivalent yearly rate.' />{' '}
+                                <InfoLabel label='Annualized' description='The held-out return converted to an equivalent yearly rate so results over different time spans can be compared. It is an estimate, not a guarantee of future performance.' />{' '}
                                 <strong className='ml-1 rounded bg-[#162733] px-1.5 py-0.5 text-white'>{formatSimulationMetric('annualized_return', item.metrics.annualized_return)}</strong>
                               </span>
                               <span>
-                                <InfoLabel label='Max drawdown' description='The largest peak-to-trough decline during the simulation.' />{' '}
+                                <InfoLabel label='Max drawdown' description='The largest percentage decline from an equity peak to a later trough during the held-out test period. It describes historical downside, not a loss limit.' />{' '}
                                 <strong className='ml-1 rounded bg-[#162733] px-1.5 py-0.5 text-white'>{formatSimulationMetric('max_drawdown', item.metrics.max_drawdown)}</strong>
                               </span>
                               <span>
-                                <InfoLabel label='Win rate' description='The percentage of completed trades that were profitable.' />{' '}
+                                <InfoLabel label='Win rate' description='The percentage of completed round trips with positive net P&L. It does not show how large winning or losing trades were.' />{' '}
                                 <strong className='ml-1 rounded bg-[#162733] px-1.5 py-0.5 text-white'>{formatSimulationMetric('win_rate', item.metrics.win_rate)}</strong>
                               </span>
                               <span>
-                                <InfoLabel label='Trades' description='The total number of completed trades generated by this configuration.' />{' '}
+                                <InfoLabel label='Trades' description='The total number of completed round trips generated by this configuration. The activity table lists individual buy and sell execution rows, so it may contain more rows than this count.' />{' '}
                                 <strong className='ml-1 rounded bg-[#162733] px-1.5 py-0.5 text-white'>{formatSimulationMetric('trade_count', item.metrics.trade_count)}</strong>
                               </span>
                               {Object.entries(item.risk_metrics ?? {}).map(([key, value]) => (
                                 <span key={`risk-${key}`}>
-                                  <InfoLabel label={key.replaceAll('_', ' ')} description='Server-calculated risk statistic for this configuration.' />{' '}
+                                  <InfoLabel label={key.replaceAll('_', ' ')} description='A server-calculated risk statistic for this configuration, based on the held-out simulation results and the configured risk assumptions.' />{' '}
                                   <strong className='ml-1 rounded bg-[#162733] px-1.5 py-0.5 text-white'>{formatSimulationMetric(key, value)}</strong>
                                 </span>
                               ))}
                               {Object.entries(item.comparison ?? item.benchmark_metrics ?? {}).map(([key, value]) => (
                                 <span key={`comparison-${key}`}>
-                                  <InfoLabel label={`Benchmark ${key.replaceAll('_', ' ')}`} description='Difference between this strategy and the selected benchmark.' />{' '}
+                                  <InfoLabel label={`Benchmark ${key.replaceAll('_', ' ')}`} description='The corresponding performance statistic for the selected benchmark over the same held-out window, provided for comparison with this strategy.' />{' '}
                                   <strong className='ml-1 rounded bg-[#162733] px-1.5 py-0.5 text-white'>{formatSimulationMetric(key, value)}</strong>
                                 </span>
                               ))}
-                            </div>
-                            <div className='mt-3 border-t border-[#1d2a38] pt-3'>
-                              <div className='mb-2 font-semibold text-[#b9c8d5]'>
-                                <InfoLabel label='Buy / sell activity' description='The simulated orders and fills generated by this configuration.' />
                               </div>
+                            </details>
+                            <details className='mt-3 rounded-md border border-[#294052] bg-[#101c28] p-3'>
+                              <summary className='flex list-none cursor-pointer items-center justify-between text-sm font-semibold text-[#b9c8d5]'>
+                                <InfoLabel label='Buy / sell activity' description='Individual simulated execution rows generated by this configuration. A completed round trip can produce multiple rows, so this activity count may differ from the Trades statistic above.' />
+                                <button type='button' className='inline-flex size-7 items-center justify-center rounded text-[#7f91a5] hover:bg-[#162733] hover:text-white' aria-label='Expand or collapse buy and sell activity' onClick={(event) => { event.preventDefault(); const details = event.currentTarget.closest('details'); if (details) details.open = !details.open }}>
+                                  <ChevronDown className='size-4' />
+                                </button>
+                              </summary>
                               {item.trades.length ? (
                                 <div className='space-y-4'>
                                   <div className='w-full min-w-0 rounded-md border border-[#1d2a38] bg-[#081019] p-3'>
                                     <div className='mb-3 flex items-center justify-between text-[11px] text-[#7f91a5]'>
-                                      <span>Execution price by trade</span>
+                                      <span className='flex items-center gap-1'>
+                                        <span>Indexed price movement (start = 100)</span>
+                                        <button
+                                          type='button'
+                                          className='inline-flex size-4 items-center justify-center rounded-full text-[#7f91a5] transition-colors hover:bg-[#162733] hover:text-[#38d6c7]'
+                                          title='The benchmark is a comparison baseline, not an equivalent asset. Each line is rebased to 100 so assets with different prices can be compared by relative movement. Use the metrics above to compare strategy performance; hover a trade for its actual execution price.'
+                                          aria-label='About indexed benchmark comparison'
+                                        >
+                                          <Info className='size-3' />
+                                        </button>
+                                      </span>
                                       <span className='flex gap-3'>
                                         <span className='text-[#38d6c7]'>■ Buy</span>
                                         <span className='text-[#f2a6a6]'>■ Sell</span>
-                                        {chartBenchmark.length ? <span className='text-[#f2c14e]'>━ Benchmark</span> : null}
+                                        {chartBenchmark.length ? <span className='text-[#f2c14e]'>━ Benchmark (indexed)</span> : null}
                                       </span>
                                     </div>
                                     {maxChartDayOffset > 0 && (
@@ -1143,7 +1281,7 @@ export default function SimulationsPage() {
                                                 : Math.min(chartTrades.length - 1, Math.max(0, Math.round(((x - plotLeft) / plotWidth) * (chartTrades.length - 1))))
                                               const nearestTrade = chartTrades[chartIndex]
                                               const pointX = chartTrades.length === 1 ? (plotLeft + plotRight) / 2 : plotLeft + (chartIndex / (chartTrades.length - 1)) * plotWidth
-                                              const pointY = chartY(Number(nearestTrade.trade.price))
+                                              const pointY = chartY(indexedTradePrices[chartIndex])
                                               if (Math.hypot(x - pointX, y - pointY) <= 64) nearestIndex = nearestTrade.index
                                             }
                                             const tooltip = svg.parentElement?.querySelector<HTMLElement>('[data-chart-tooltip]')
@@ -1186,7 +1324,7 @@ export default function SimulationsPage() {
                                                 strokeDasharray={tick === 0 ? undefined : '4 4'}
                                               />
                                               <text x='6' y={y - 4} fill='#7f91a5' fontSize='9'>
-                                                {price.toFixed(2)}
+                                                {price.toFixed(1)}
                                               </text>
                                             </g>
                                           )
@@ -1201,7 +1339,7 @@ export default function SimulationsPage() {
                                             points={chartTrades
                                               .map(
                                                 ({ trade }, index) =>
-                                                  `${chartTrades.length === 1 ? (plotLeft + plotRight) / 2 : plotLeft + (index / (chartTrades.length - 1)) * plotWidth},${chartY(Number(trade.price))}`,
+                                                  `${chartTrades.length === 1 ? (plotLeft + plotRight) / 2 : plotLeft + (index / (chartTrades.length - 1)) * plotWidth},${chartY(indexedTradePrices[index])}`,
                                               )
                                               .join(' ')}
                                           />
@@ -1217,13 +1355,13 @@ export default function SimulationsPage() {
                                             strokeWidth='2'
                                             strokeDasharray='6 4'
                                             points={chartBenchmark
-                                              .map(({ price }, index) => `${plotLeft + (index / (chartBenchmark.length - 1)) * plotWidth},${chartY(price)}`)
+                                              .map((_, index) => `${plotLeft + (index / (chartBenchmark.length - 1)) * plotWidth},${chartY(indexedBenchmarkPrices[index])}`)
                                               .join(' ')}
                                           />
                                         )}
                                         {chartTrades.map(({ trade, index }, chartIndex) => {
                                           const x = chartTrades.length === 1 ? (plotLeft + plotRight) / 2 : plotLeft + (chartIndex / (chartTrades.length - 1)) * plotWidth
-                                          const y = chartY(Number(trade.price))
+                                          const y = chartY(indexedTradePrices[chartIndex])
                                           return (
                                             <g key={`${trade.timestamp}-${index}`}>
                                               <circle
@@ -1350,7 +1488,7 @@ export default function SimulationsPage() {
                               ) : (
                                 <span className='text-[#7f91a5]'>No trades were generated.</span>
                               )}
-                            </div>
+                            </details>
                           </>
                         )}
                       </div>

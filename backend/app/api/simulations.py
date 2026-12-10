@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import secrets
+import httpx
 from dataclasses import asdict
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
@@ -19,7 +20,7 @@ from app.backtesting.sweep import (
     run_walk_forward_sweep,
 )
 from app.backtesting.metrics import calculate_metrics
-from app.models import SimulationExperimentRecord
+from app.models import SimulationExperimentRecord, SimulationReviewRecord
 from app.services.auth import AuthenticatedUser
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
@@ -65,6 +66,34 @@ class SimulationRequest(BaseModel):
         start = datetime.combine(self.start_date, time.min, tzinfo=UTC) if self.start_date else None
         end = datetime.combine(self.end_date + timedelta(days=1), time.min, tzinfo=UTC) if self.end_date else None
         return start, end
+
+
+class SimulationExplanationRequest(BaseModel):
+    """Request an LLM explanation for one simulation variation.
+
+    Args:
+        strategy_id: Strategy catalog identifier.
+        parameters: Selected variation parameters.
+        metrics: Held-out performance metrics.
+        training_metrics: Optional training performance metrics.
+
+    Returns:
+        Validated explanation request data.
+    """
+
+    strategy_id: str = Field(min_length=1, max_length=40)
+    parameters: dict[str, object] = Field(default_factory=dict)
+    metrics: dict[str, str] = Field(default_factory=dict)
+    training_metrics: dict[str, str] | None = None
+
+
+class SimulationReviewRequest(BaseModel):
+    """Payload for persisting one generated strategy review."""
+
+    variation_key: str = Field(min_length=1, max_length=120)
+    review_markdown: str = Field(min_length=1, max_length=50000)
+    provider: str = Field(min_length=1, max_length=20)
+    model: str = Field(min_length=1, max_length=200)
 
 
 def serialize(
@@ -379,6 +408,94 @@ def _run_simulation_job(session_factory: object, record_id: str, payload_json: d
             record = session.get(SimulationExperimentRecord, record_id)
             if record is not None:
                 record.status, record.progress, record.error, record.finished_at = "FAILED", 100, str(exc), datetime.now(UTC)
+
+
+@router.get("/{experiment_id}/reviews")
+async def list_simulation_reviews(experiment_id: str, request: Request, user: AuthenticatedUser = Depends(current_user)) -> list[dict[str, object]]:
+    """Return persisted AI reviews for an owned simulation."""
+    with request.app.state.session_factory() as session:
+        owned = session.scalar(select(SimulationExperimentRecord).where(SimulationExperimentRecord.id == experiment_id, SimulationExperimentRecord.user_id == user.id))
+        if owned is None:
+            raise HTTPException(status_code=404, detail="Simulation not found")
+        records = session.scalars(select(SimulationReviewRecord).where(SimulationReviewRecord.simulation_id == experiment_id, SimulationReviewRecord.user_id == user.id)).all()
+        return [{"variation_key": item.variation_key, "review_markdown": item.review_markdown, "provider": item.provider, "model": item.model, "updated_at": item.updated_at.isoformat()} for item in records]
+
+
+@router.put("/{experiment_id}/reviews")
+async def save_simulation_review(experiment_id: str, payload: SimulationReviewRequest, request: Request, user: AuthenticatedUser = Depends(current_user)) -> dict[str, object]:
+    """Create or replace a persisted AI review for an owned simulation."""
+    with request.app.state.session_factory.begin() as session:
+        owned = session.scalar(select(SimulationExperimentRecord).where(SimulationExperimentRecord.id == experiment_id, SimulationExperimentRecord.user_id == user.id))
+        if owned is None:
+            raise HTTPException(status_code=404, detail="Simulation not found")
+        record = session.scalar(select(SimulationReviewRecord).where(SimulationReviewRecord.simulation_id == experiment_id, SimulationReviewRecord.user_id == user.id, SimulationReviewRecord.variation_key == payload.variation_key))
+        if record is None:
+            record = SimulationReviewRecord(user_id=user.id, simulation_id=experiment_id, **payload.model_dump())
+            session.add(record)
+        else:
+            record.review_markdown = payload.review_markdown
+            record.provider = payload.provider
+            record.model = payload.model
+        session.flush()
+        return {"variation_key": record.variation_key, "review_markdown": record.review_markdown, "provider": record.provider, "model": record.model, "updated_at": record.updated_at.isoformat()}
+
+
+@router.post("/explain")
+async def explain_simulation_variation(
+    payload: SimulationExplanationRequest,
+    request: Request,
+    user: AuthenticatedUser = Depends(current_user),
+) -> dict[str, str]:
+    """Explain one simulation variation with the user's saved local model.
+
+    Args:
+        payload: Variation parameters and calculated metrics.
+        request: FastAPI request containing settings and credentials.
+        user: Authenticated user whose saved model settings are used.
+
+    Returns:
+        Plain-language explanation generated by the configured local model.
+
+    Raises:
+        HTTPException: If the provider/model is not configured or unavailable.
+    """
+    credentials = request.app.state.credentials
+    provider = credentials.get(user.id, "research_provider")
+    if provider not in {"ollama", "lm_studio"}:
+        raise HTTPException(status_code=422, detail="Select Ollama or LM Studio in Settings before explaining results")
+    model_name = credentials.get(user.id, "ollama_model" if provider == "ollama" else "lm_studio_model")
+    if not model_name:
+        model_name = credentials.get(user.id, "local_llm_model")
+    if not model_name:
+        raise HTTPException(status_code=422, detail=f"Save a {provider} model ID in Settings before explaining results")
+    settings = request.app.state.settings
+    saved_host = credentials.get(user.id, "local_llm_host")
+    endpoint = saved_host if provider == "ollama" and saved_host else (settings.tradingagents_ollama_base_url if provider == "ollama" else settings.tradingagents_lm_studio_base_url)
+    prompt = (
+        "Explain this trading simulation variation in plain English for a careful user. "
+        "Discuss what the parameters mean, held-out performance, train-versus-test differences, "
+        "possible overfitting, and limitations. Begin with a clearly labeled 'Final verdict' about strategy quality: "
+        "choose exactly one of 'Good candidate', 'Needs caution', or 'Not convincing', and briefly justify it "
+        "using the metrics. This is a backtest-quality assessment, not a buy/sell recommendation. "
+        f"Strategy: {payload.strategy_id}. Parameters: {json.dumps(payload.parameters, default=str)}. "
+        f"Held-out metrics: {json.dumps(payload.metrics, default=str)}. "
+        f"Training metrics: {json.dumps(payload.training_metrics or {}, default=str)}."
+    )
+    try:
+        async with httpx.AsyncClient(timeout=90) as client:
+            response = await client.post(
+                f"{endpoint.rstrip('/')}/chat/completions",
+                json={"model": model_name, "messages": [{"role": "user", "content": prompt}], "temperature": 0.2},
+            )
+            response.raise_for_status()
+            content = response.json()["choices"][0]["message"]["content"]
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(status_code=503, detail=f"The local model returned HTTP {exc.response.status_code}; check the saved model ID and local model server") from exc
+    except httpx.ConnectError as exc:
+        raise HTTPException(status_code=503, detail="The local model server could not be reached; start it and verify the saved local endpoint") from exc
+    except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError) as exc:
+        raise HTTPException(status_code=503, detail="The configured local model returned an unexpected response") from exc
+    return {"explanation": str(content).strip(), "provider": provider, "model": model_name}
 
 
 @router.post("/ema", status_code=status.HTTP_202_ACCEPTED)

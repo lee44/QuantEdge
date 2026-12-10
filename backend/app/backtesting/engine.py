@@ -198,6 +198,9 @@ class BacktestEngine:
         context = self._validate_context(data, context_series)
         timeline = sorted({bar.timestamp for bars in data.values() for bar in bars})
         by_symbol = {symbol: {bar.timestamp: bar for bar in bars} for symbol, bars in data.items()}
+        # Histories advance incrementally so each bar is visited once per symbol
+        # instead of rebuilding the complete prefix during every timeline step.
+        histories = {symbol: list(context[symbol]) for symbol in data}
         cash = self.config.initial_cash
         positions = {symbol: Decimal("0") for symbol in data}
         lots: dict[str, list[_OpenLot]] = {symbol: [] for symbol in data}
@@ -207,15 +210,17 @@ class BacktestEngine:
         previous_mark: datetime | None = None
 
         for point in timeline:
-            for symbol, bars in data.items():
+            for symbol in data:
                 current = by_symbol[symbol].get(point)
                 if current is None:
                     continue
-                history = context[symbol] + tuple(bar for bar in bars if bar.timestamp < point)
+                history = histories[symbol]
                 if len(history) < self.config.warmup_bars:
+                    history.append(current)
                     continue
                 proposal = strategy.evaluate(StrategyContext(symbol, history))
                 if proposal is None or proposal.quantity <= 0 or proposal.symbol.upper() != symbol:
+                    history.append(current)
                     continue
                 if proposal.side is Side.BUY:
                     fill = self._fill_cost(current, proposal.side, proposal.quantity)
@@ -243,6 +248,7 @@ class BacktestEngine:
                             False,
                         )
                     )
+                history.append(current)
 
             elapsed_years = self._elapsed_years(previous_mark, point)
             cash -= self._borrow_cost(positions, by_symbol, point, elapsed_years)

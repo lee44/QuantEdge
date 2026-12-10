@@ -174,11 +174,11 @@ def run_ema_sweep(
     if split <= 0 or split >= minimum:
         raise ValueError("series is too short for the requested test split")
     engine = BacktestEngine(config)
+    train = {symbol: bars[:split] for symbol, bars in series.items()}
+    test = {symbol: bars[split:] for symbol, bars in series.items()}
     output: list[SweepResult] = []
     for params in parameters:
         strategy = EmaTrendStrategy(params.fast_period, params.slow_period, params.quantity)
-        train = {symbol: bars[:split] for symbol, bars in series.items()}
-        test = {symbol: bars[split:] for symbol, bars in series.items()}
         # The training partition is used to explore the parameter combinations.
         # The test partition represents later, unseen market data and is kept
         # separate so it can show whether a combination generalizes beyond the
@@ -293,10 +293,10 @@ def run_rule_based_sweep(
     if split <= 0 or split >= minimum:
         raise ValueError("series is too short for the requested test split")
     engine = BacktestEngine(config)
+    train = {symbol: bars[:split] for symbol, bars in series.items()}
+    test = {symbol: bars[split:] for symbol, bars in series.items()}
     output: list[SweepResult] = []
     for item in parameters:
-        train = {symbol: bars[:split] for symbol, bars in series.items()}
-        test = {symbol: bars[split:] for symbol, bars in series.items()}
         output.extend(
             (
                 SweepResult(item, _run_configuration(train, item, engine), False),

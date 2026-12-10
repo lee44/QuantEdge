@@ -58,7 +58,7 @@ export type DiscoverResults = { source: 'ALPACA'; as_of: string; rising_today: D
 export type Bot = { id: string; name: string; strategy_id: string; bot_type: 'DAY_TRADING' | 'LONG_TERM'; symbol: string; parameters: { fast_period: number; slow_period: number; quantity: string; drop_percent?: string; investment_amount?: string; frequency_count?: number; frequency_unit?: 'hours' | 'days' | 'weeks' | 'months' }; environment: string; status: string; last_state: string | null; last_error: string | null; last_heartbeat_at: string | null; created_at: string; updated_at: string };
 export type SimulationStatus = 'QUEUED' | 'RUNNING' | 'SUCCEEDED' | 'FAILED';
 export type SimulationProgress = { percent: number; stage?: string | null; message?: string | null };
-export type SimulationSummary = { id: string; name: string; strategy_id: string; created_at: string; dataset_path: string; configuration_count: number; start_date?: string | null; end_date?: string | null; status?: SimulationStatus; progress?: SimulationProgress | null; error?: string | null; job_id?: string | null };
+export type SimulationSummary = { id: string; name: string; strategy_id: string; created_at: string; started_at?: string | null; finished_at?: string | null; dataset_path: string; configuration_count: number; start_date?: string | null; end_date?: string | null; status?: SimulationStatus; progress?: SimulationProgress | null; error?: string | null; job_id?: string | null };
 export type SimulationParameters = Record<string, unknown>;
 export type SimulationValidation = {
   method: 'holdout' | 'walk_forward';
@@ -114,6 +114,7 @@ export type SimulationResult = {
   comparison?: Record<string, string>;
   trades: Array<{ side: string; quantity: string; price: string; timestamp: string; reason: string }>;
 };
+export type SimulationExplanation = { explanation: string; provider: ResearchProvider; model: string };
 export type SimulationRun = { id: string; name: string; strategy_id: string; started_at?: string | null; finished_at?: string | null; results: SimulationResult[]; configuration?: Record<string, unknown>; costs?: SimulationCosts; validation?: SimulationValidation };
 export type ResearchProvider = 'openai' | 'ollama' | 'lm_studio';
 export type ResearchReport = { symbol: string; analysis_date: string; generated_at: string; rating: string; verdict: 'Buy' | 'Hold' | 'Sell' | "Don't Buy" | null; provider: ResearchProvider; data_source: string; model: string; sections: Record<string, string>; position_context?: { positions: Array<{ ticker: string; quantity: string; average_price: string }>; unrealized_pl: string; quote_source: string; captured_at: string } | null; disclaimer: string };
@@ -235,6 +236,13 @@ export const api = {
   simulations: (offset = 0, limit = 50) => request<SimulationSummary[]>(`/simulations?offset=${offset}&limit=${limit}`),
   runSimulation: (payload: SimulationRequest) => request<SimulationJob | SimulationRun>("/simulations/ema", {
     method: "POST", body: JSON.stringify(payload),
+  }),
+  explainSimulation: (payload: { strategy_id: string; parameters: Record<string, unknown>; metrics: Record<string, string>; training_metrics?: Record<string, string> }) => request<SimulationExplanation>("/simulations/explain", {
+    method: "POST", body: JSON.stringify(payload),
+  }),
+  simulationReviews: (id: string) => request<Array<{ variation_key: string; review_markdown: string; provider: ResearchProvider; model: string; updated_at: string }>>(`/simulations/${encodeURIComponent(id)}/reviews`),
+  saveSimulationReview: (id: string, payload: { variation_key: string; review_markdown: string; provider: string; model: string }) => request<{ variation_key: string; review_markdown: string; provider: string; model: string; updated_at: string }>(`/simulations/${encodeURIComponent(id)}/reviews`, {
+    method: "PUT", body: JSON.stringify(payload),
   }),
   simulationJob: (jobId: string) => request<SimulationJob>(`/simulations/jobs/${encodeURIComponent(jobId)}`),
   simulation: (id: string) => request<object>(`/simulations/${id}`),

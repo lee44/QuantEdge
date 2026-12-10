@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 from decimal import Decimal
 from enum import StrEnum
+from collections.abc import Sequence
 from typing import Protocol
 from app.domain import Bar, Side
 
@@ -17,7 +18,7 @@ class OrderProposal:
 @dataclass(frozen=True, slots=True)
 class StrategyContext:
     symbol: str
-    bars: tuple[Bar, ...]
+    bars: Sequence[Bar]
 
 class Strategy(Protocol):
     strategy_id: str
