@@ -4,6 +4,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from collections.abc import Callable
+import logging
+from uuid import uuid4
 
 from app.domain import OrderType, Side
 from app.strategies.contracts import OrderProposal, Strategy, StrategyContext
@@ -11,6 +13,10 @@ from app.strategies.examples import EmaTrendStrategy
 from app.strategies.catalog import SmaCrossoverStrategy
 from app.strategies.long_term import LongTermDipBuy, ScheduledInvesting
 from workers.locks import InMemoryBotLock
+from app.services.trading import TradingService
+from app.market_data.sessions import NEW_YORK, session_date
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,28 +70,44 @@ def evaluate_bot(bot_id: str, strategy: Strategy, context: StrategyContext, lock
         lock.release(f"bot:{bot_id}", owner)
 
 
-async def evaluate_persisted_bots(trading, owner: str = "local-worker",
-                                  selected_environment: Callable[[str], str] | None = None) -> None:  # type: ignore[no-untyped-def]
+async def evaluate_persisted_bots(
+    trading: TradingService,
+    owner: str = "local-worker",
+    selected_environment: Callable[[str], str] | None = None,
+) -> None:
     """Evaluate running bots and submit only through TradingService's risk gate.
 
     Args:
         trading: Active environment's trading service.
         owner: Lock owner for this worker process.
         selected_environment: Current user environment lookup, when persisted selections are enabled.
+
+    Returns:
+        None.
     """
-    lock = getattr(trading, "bot_lock", None)
-    if lock is None:
-        lock = InMemoryBotLock()
-        trading.bot_lock = lock
+    owner = f"{owner}:{uuid4()}"
     for bot in trading.repository.list_running_bots():
         if selected_environment is not None and selected_environment(bot.user_id) != trading.environment:
+            continue
+        claim_owner = f"{owner}:{bot.id}:{uuid4()}"
+        try:
+            claimed = trading.repository.claim_bot(bot.id, claim_owner)
+        except Exception:
+            logger.exception("Unable to claim bot %s in %s", bot.id, trading.environment)
+            continue
+        if not claimed:
             continue
         try:
             parameters = json.loads(bot.parameters_json)
             bot_type = parameters.get("bot_type", "DAY_TRADING")
             quantity = Decimal(str(parameters["quantity"]))
+            strategy: Strategy
             if bot_type == "DAY_TRADING":
-                strategy_type = {"ema-trend": EmaTrendStrategy, "sma-crossover": SmaCrossoverStrategy}.get(bot.strategy_id)
+                strategy_types: dict[str, type[EmaTrendStrategy] | type[SmaCrossoverStrategy]] = {
+                    "ema-trend": EmaTrendStrategy,
+                    "sma-crossover": SmaCrossoverStrategy,
+                }
+                strategy_type = strategy_types.get(bot.strategy_id)
                 if strategy_type is None:
                     raise ValueError(f"Unsupported day trading strategy: {bot.strategy_id}")
                 strategy = strategy_type(int(parameters["fast_period"]), int(parameters["slow_period"]), quantity)
@@ -113,10 +135,34 @@ async def evaluate_persisted_bots(trading, owner: str = "local-worker",
                     raise ValueError(f"Unsupported long-term strategy: {bot.strategy_id}")
             else:
                 raise ValueError(f"Unsupported bot type: {bot_type}")
-            bars = tuple(trading.market_data.get_bars(bot.symbol, bar_count)) if bar_count else ()
-            proposals: list[OrderProposal] = []
-            heartbeat = evaluate_bot(bot.id, strategy, StrategyContext(bot.symbol, bars), lock, owner, proposals.append)
-            proposal = proposals[0] if proposals else None
+            if bar_count:
+                daily_reader = getattr(trading.market_data, "get_daily_bars", trading.market_data.get_bars)
+                bars = tuple(daily_reader(bot.symbol, bar_count))
+                if not bars:
+                    trading.repository.update_bot_heartbeat(bot.id, "WAITING_BAR")
+                    continue
+                last_processed = trading.repository.last_bot_processed_bar_at(bot.id)
+                latest_bar_at = bars[-1].timestamp
+                if last_processed is not None and latest_bar_at <= last_processed:
+                    trading.repository.update_bot_heartbeat(bot.id, "WAITING_NEW_BAR")
+                    continue
+            else:
+                bars = ()
+                latest_bar_at = None
+            proposal = strategy.evaluate(StrategyContext(bot.symbol, bars))
+            state = "PROPOSED" if proposal else "IDLE"
+            if proposal is None:
+                session_label = session_date(bars[-1].timestamp).isoformat() if bars else datetime.now(NEW_YORK).date().isoformat()
+                event_type = "WAITING_PRICE" if bot.strategy_id == "scheduled-investing" else "NO_SIGNAL"
+                event_detail = "The budget is below one share at the current ask." if event_type == "WAITING_PRICE" else f"No signal for {session_label}."
+                trading.repository.record_bot_activity(bot.id, event_type, event_detail)
+            else:
+                session_label = session_date(bars[-1].timestamp).isoformat() if bars else datetime.now(NEW_YORK).date().isoformat()
+                trading.repository.record_bot_activity(
+                    bot.id,
+                    "SIGNAL",
+                    f"{proposal.side.value} {proposal.quantity} {proposal.symbol} · {proposal.reason} · session {session_label}",
+                )
             if bot.strategy_id == "scheduled-investing" and proposal is None:
                 trading.repository.update_bot_heartbeat(bot.id, "WAITING_PRICE")
                 continue
@@ -129,19 +175,35 @@ async def evaluate_persisted_bots(trading, owner: str = "local-worker",
                 datetime.now(UTC),
             ):
                 trading.repository.update_bot_heartbeat(bot.id, "WAITING_FREQUENCY")
+                if latest_bar_at is not None:
+                    trading.repository.mark_bot_bar_processed(bot.id, claim_owner, latest_bar_at)
                 continue
             if proposal is not None:
                 if selected_environment is not None and selected_environment(bot.user_id) != trading.environment:
                     trading.repository.update_bot_heartbeat(bot.id, "STOPPED_ENVIRONMENT")
                     continue
-                # Scheduled purchases use today's date so a stale completed bar cannot block a later interval.
-                bar_key = datetime.now(UTC).strftime("%Y%m%d") if bot.strategy_id == "scheduled-investing" else bars[-1].timestamp.strftime("%Y%m%dT%H%M%SZ")
-                order, decision, _duplicate = await trading.submit_order(
+                # Stop/delete and lease loss are checked after data access, immediately before order submission.
+                if not trading.repository.renew_bot_claim(bot.id, claim_owner):
+                    trading.repository.update_bot_heartbeat(bot.id, "STOPPED_BEFORE_SUBMIT")
+                    continue
+                # Daily strategies key by the same New York session date as their completed bar.
+                bar_key = datetime.now(NEW_YORK).strftime("%Y%m%d") if latest_bar_at is None else session_date(latest_bar_at).strftime("%Y%m%d")
+                _order, decision, _duplicate = await trading.submit_order(
                     symbol=proposal.symbol, side=proposal.side, quantity=proposal.quantity, order_type=OrderType.MARKET, idempotency_key=f"bot:{bot.id}:{bar_key}", user_id=bot.user_id
                 )
                 if bot.strategy_id == "long-dip-buy" and decision.approved and not _duplicate:
                     parameters["last_buy_price"] = str(bars[-1].close)
                     trading.repository.update_bot_parameters(bot.id, parameters)
-            trading.repository.update_bot_heartbeat(bot.id, heartbeat.state)
+            if latest_bar_at is not None and not trading.repository.mark_bot_bar_processed(
+                bot.id, claim_owner, latest_bar_at
+            ):
+                trading.repository.update_bot_heartbeat(bot.id, "LEASE_LOST_AFTER_EVALUATION")
+                continue
+            trading.repository.update_bot_heartbeat(bot.id, state)
         except Exception as exc:  # worker keeps evaluating other users' bots
             trading.repository.update_bot_heartbeat(bot.id, "ERROR", str(exc)[:500])
+        finally:
+            try:
+                trading.repository.release_bot_claim(bot.id, claim_owner)
+            except Exception:
+                logger.exception("Unable to release bot lease for %s", bot.id)

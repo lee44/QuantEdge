@@ -6,7 +6,7 @@ from decimal import Decimal
 from typing import Literal, cast
 
 from app.api.auth import csrf_protected, current_user, require_roles
-from app.api.schemas import AccountRead, BarRead, BotCreate, BotRead, DiscoverRead, KillSwitchUpdate, OrderCreate, OrderRead, OrderSubmission, PositionRead, QuoteRead, StrategyDraft, WatchlistItem, WatchlistUpdate
+from app.api.schemas import AccountRead, BarRead, BotActivityRead, BotCreate, BotRead, DiscoverRead, KillSwitchUpdate, OrderCreate, OrderRead, OrderSubmission, PositionRead, QuoteRead, StrategyDraft, WatchlistItem, WatchlistUpdate
 from app.core.config import get_settings
 from app.domain import MONEY
 from app.phase5 import advisory, summarize_symbol
@@ -176,6 +176,34 @@ async def bots(request: Request, user: AuthenticatedUser = Depends(current_user)
     return [_bot_read(item) for item in service.repository.list_bots(user.id) if item.environment == service.environment]
 
 
+@router.get("/bots/{bot_id}/activity", response_model=list[BotActivityRead])
+async def bot_activity(
+    bot_id: str,
+    request: Request,
+    limit: int = Query(default=100, ge=1, le=500),
+    user: AuthenticatedUser = Depends(current_user),
+) -> list[BotActivityRead]:
+    """List recent activity for one bot owned by the authenticated user.
+
+    Args:
+        bot_id: Bot identifier.
+        request: HTTP request with the environment-specific trading resolver.
+        limit: Maximum event count.
+        user: Authenticated account owner.
+
+    Returns:
+        Newest bot activity entries first.
+    """
+    service = _trading(request, user)
+    records = service.repository.list_bot_activity(user.id, bot_id, limit)
+    if records is None:
+        raise HTTPException(status_code=404, detail="Bot not found")
+    return [
+        BotActivityRead(id=item.id, event_type=item.event_type, detail=item.detail, created_at=item.created_at)
+        for item in records
+    ]
+
+
 @router.post("/bots", response_model=BotRead, status_code=status.HTTP_201_CREATED)
 async def create_bot(payload: BotCreate, request: Request, user: AuthenticatedUser = Depends(require_roles("ADMIN", "TRADER")), _csrf: None = Depends(csrf_protected)) -> BotRead:
     """Create a simulation bot for the authenticated user.
@@ -190,8 +218,6 @@ async def create_bot(payload: BotCreate, request: Request, user: AuthenticatedUs
         Persisted simulation bot.
     """
     service = _trading(request, user)
-    if service.environment != "SIMULATION":
-        raise HTTPException(status_code=409, detail="Connected trading bots are unavailable until user-scoped worker routing is verified")
     try:
         request.app.state.market_data.get_quote(payload.symbol)
     except KeyError as exc:
@@ -219,8 +245,6 @@ async def change_bot(bot_id: str, action: str, request: Request, user: Authentic
     if action not in {"start", "stop"}:
         raise HTTPException(status_code=404, detail="Unknown bot action")
     service = _trading(request, user)
-    if service.environment != "SIMULATION":
-        raise HTTPException(status_code=409, detail="Connected trading bots are unavailable until user-scoped worker routing is verified")
     record = service.repository.set_bot_status(user.id, bot_id, "RUNNING" if action == "start" else "STOPPED")
     if record is None:
         raise HTTPException(status_code=404, detail="Bot not found")
@@ -241,8 +265,6 @@ async def delete_bot(bot_id: str, request: Request, user: AuthenticatedUser = De
         None after deleting the bot.
     """
     service = _trading(request, user)
-    if service.environment != "SIMULATION":
-        raise HTTPException(status_code=409, detail="Connected trading bots are unavailable until user-scoped worker routing is verified")
     if not service.repository.delete_bot(user.id, bot_id):
         raise HTTPException(status_code=404, detail="Bot not found")
 

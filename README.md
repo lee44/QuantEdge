@@ -52,6 +52,16 @@ python -m alembic upgrade head
 python -m uvicorn app.main:app --reload
 ```
 
+Bot evaluation runs in a dedicated process so API replicas do not each schedule the same fleet. After applying migrations, start one or more worker processes with `BOT_WORKER_ENABLED=true`; database leases coordinate ownership across them:
+
+```powershell
+cd backend
+$env:BOT_WORKER_ENABLED = "true"
+python -m workers.bot_worker
+```
+
+Keep `BOT_WORKER_ENABLED` unset for API processes. The worker shares the backend database and configuration, and it continues to submit orders only through the centralized trading service. Bot strategies use completed regular-session daily bars, with the U.S. equity session boundary set to 4 p.m. America/New_York; each completed bar is persisted as processed so repeated polling does not reevaluate it.
+
 For access from another device on your LAN, use `python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload` or run `app/main.py`, which uses the LAN-accessible development bind by default.
 
 Frontend (another terminal):

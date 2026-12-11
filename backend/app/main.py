@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import sys
+from uuid import uuid4
 from contextlib import asynccontextmanager
 from decimal import Decimal
 from pathlib import Path
@@ -104,6 +105,7 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
     broker: BrokerAdapter = SimulatedBroker()
     environment = "SIMULATION"
     app.state.trading = TradingService(market_data, broker, risk, TradingRepository(session_factory, environment), events.publish, environment=environment)
+    worker_owner = f"bot-worker:{uuid4()}"
 
     async def evaluate_bots_periodically() -> None:
         # Keep periodic bot evaluation in the application event loop so it is
@@ -111,13 +113,32 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
         """Evaluate bots periodically."""
         while True:
             await asyncio.sleep(60)
-            if environment in {"SIMULATION", "PAPER"}:
-                await evaluate_persisted_bots(
-                    app.state.trading,
-                    selected_environment=lambda owner: app.state.trading_environments.selected(owner),
-                )
+            await evaluate_persisted_bots(
+                app.state.trading,
+                owner=worker_owner,
+                selected_environment=lambda owner: app.state.trading_environments.selected(owner),
+            )
+            # Connected workers are resolved per user so credentials, broker
+            # account binding, ledger, and selection checks cannot cross users.
+            for connected_environment in ("PAPER", "LIVE"):
+                repository = TradingRepository(session_factory, connected_environment)
+                owners = {bot.user_id for bot in repository.list_running_bots()}
+                for user_id in owners:
+                    try:
+                        service = app.state.trading_environments.resolve_environment(
+                            user_id, connected_environment, market_data, risk_service(), events.publish
+                        )
+                        await evaluate_persisted_bots(
+                            service,
+                            owner=worker_owner,
+                            selected_environment=lambda owner: app.state.trading_environments.selected(owner),
+                        )
+                    except Exception:
+                        # A single unavailable account must not affect other users.
+                        logger.warning("Connected bot evaluation failed for %s", user_id)
 
-    app.state.bot_task = asyncio.create_task(evaluate_bots_periodically())
+    if settings.bot_worker_enabled:
+        app.state.bot_task = asyncio.create_task(evaluate_bots_periodically())
     async def poll_connected_orders() -> None:
         """Recover each user's pending broker orders in their original environment."""
         connected_environments: tuple[Literal["PAPER", "LIVE"], ...] = ("PAPER", "LIVE")

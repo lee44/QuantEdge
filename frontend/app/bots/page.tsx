@@ -1,7 +1,7 @@
 'use client'
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Info, Trash2 } from 'lucide-react'
+import { Activity as ActivityIcon, Info, Trash2 } from 'lucide-react'
 import { AppShell } from '@/components/app-shell'
 import { PageSkeleton } from '@/components/page-skeleton'
 import { api } from '@/lib/api'
@@ -74,6 +74,8 @@ export default function BotsPage() {
   const [dropPercent, setDropPercent] = useState('2')
   const [investmentAmount, setInvestmentAmount] = useState('100')
   const [createOpen, setCreateOpen] = useState(false)
+  const [deleteRequest, setDeleteRequest] = useState<{ id: string; name: string } | null>(null)
+  const [activityBot, setActivityBot] = useState<{ id: string; name: string } | null>(null)
   const [error, setError] = useState('')
   const create = useMutation({
     mutationFn: () =>
@@ -107,6 +109,12 @@ export default function BotsPage() {
     mutationFn: (id: string) => api.deleteBot(id),
     onSuccess: () => client.invalidateQueries({ queryKey: ['bots'] }),
     onError: (e: Error) => setError(e.message),
+  })
+  const activity = useQuery({
+    queryKey: ['bot-activity', activityBot?.id],
+    queryFn: () => api.botActivity(activityBot!.id),
+    enabled: activityBot !== null,
+    refetchInterval: activityBot ? 10_000 : false,
   })
   return (
     <AppShell>
@@ -268,6 +276,59 @@ export default function BotsPage() {
             </Button>
           </DialogContent>
         </Dialog>
+        <Dialog open={deleteRequest !== null} onOpenChange={(open) => { if (!open && !remove.isPending) setDeleteRequest(null) }}>
+          <DialogContent className='max-w-md'>
+            <DialogHeader>
+              <DialogTitle>Delete bot?</DialogTitle>
+              <DialogDescription>
+                Delete “{deleteRequest?.name}”? This cannot be undone.
+              </DialogDescription>
+            </DialogHeader>
+            <div className='flex justify-end gap-2'>
+              <Button type='button' variant='ghost' disabled={remove.isPending} onClick={() => setDeleteRequest(null)}>Cancel</Button>
+              <Button
+                type='button'
+                variant='secondary'
+                disabled={remove.isPending || deleteRequest === null}
+                onClick={() => {
+                  if (!deleteRequest) return
+                  remove.mutate(deleteRequest.id, { onSuccess: () => setDeleteRequest(null) })
+                }}
+              >
+                {remove.isPending ? 'Deleting…' : 'Delete'}
+              </Button>
+            </div>
+          </DialogContent>
+        </Dialog>
+        <Dialog open={activityBot !== null} onOpenChange={(open) => { if (!open) setActivityBot(null) }}>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>{activityBot?.name} activity</DialogTitle>
+              <DialogDescription>Signals, order decisions, worker status changes, and errors for this bot.</DialogDescription>
+            </DialogHeader>
+            {activity.isLoading ? (
+              <p className='py-6 text-sm text-[#7f91a5]'>Loading activity…</p>
+            ) : activity.isError ? (
+              <p role='alert' className='py-6 text-sm text-[#fecdd3]'>Unable to load bot activity: {(activity.error as Error).message}</p>
+            ) : activity.data?.length ? (
+              <ol className='max-h-[55vh] space-y-3 overflow-y-auto pr-1'>
+                {activity.data.map((item) => (
+                  <li key={item.id} className='rounded-md border border-[#1d2a38] bg-[#0a1017] p-3'>
+                    <div className='flex items-center justify-between gap-3'>
+                      <strong className={`text-xs uppercase tracking-wide ${item.event_type === 'ERROR' || item.event_type === 'RISK_REJECTED' ? 'text-[#fb7185]' : item.event_type === 'SIGNAL' || item.event_type === 'ORDER_RESULT' ? 'text-[#7dd3fc]' : 'text-[#a8b7c5]'}`}>
+                        {item.event_type.replaceAll('_', ' ')}
+                      </strong>
+                      <time className='shrink-0 text-xs text-[#607286]' dateTime={item.created_at}>{new Date(item.created_at).toLocaleString()}</time>
+                    </div>
+                    {item.detail && <p className='mt-2 break-words text-sm text-[#c5d0dc]'>{item.detail}</p>}
+                  </li>
+                ))}
+              </ol>
+            ) : (
+              <p className='py-6 text-sm text-[#7f91a5]'>No activity recorded yet. Start this bot and make sure the bot worker is running.</p>
+            )}
+          </DialogContent>
+        </Dialog>
         <Card>
           <CardHeader className='flex flex-row items-center justify-between gap-3'>
             <SectionHeading eyebrow='BOT FLEET' title={`${bots.data?.length ?? 0} configured bots`} />
@@ -288,7 +349,7 @@ export default function BotsPage() {
               <div>
                 {bots.data.map((bot) => (
                   <div
-                    className='grid grid-cols-[minmax(100px,1fr)_minmax(160px,2fr)_auto_auto_auto] items-center gap-3 border-b border-[#17222e] py-3 text-xs text-[#7f91a5]'
+                    className='grid grid-cols-[minmax(90px,1fr)_minmax(180px,2fr)_auto_auto_auto_auto] items-center gap-3 border-b border-[#17222e] py-3 text-xs text-[#7f91a5]'
                     key={bot.id}
                   >
                     <b className='text-[#e9f0f7]'>{bot.name}</b>
@@ -304,10 +365,13 @@ export default function BotsPage() {
                     <span className={bot.status === 'RUNNING' ? 'rounded-full bg-[#16351f] px-2 py-1 text-[#4ade80]' : 'rounded-full bg-[#111b27] px-2 py-1'}>
                       {bot.status}
                     </span>
+                    <Button variant='ghost' size='sm' onClick={() => setActivityBot({ id: bot.id, name: bot.name })}>
+                      <ActivityIcon className='mr-1 size-3.5' aria-hidden='true' />Activity
+                    </Button>
                     <Button variant='secondary' size='sm' disabled={liveMode || account.isPending || account.isError} onClick={() => change.mutate({ id: bot.id, action: bot.status === 'RUNNING' ? 'stop' : 'start' })}>
                       {bot.status === 'RUNNING' ? 'Stop' : 'Start'}
                     </Button>
-                    <Button variant='ghost' size='icon' aria-label={`Delete ${bot.name}`} title={`Delete ${bot.name}`} disabled={liveMode || account.isPending || account.isError || remove.isPending} onClick={() => { if (window.confirm(`Delete ${bot.name}?`)) remove.mutate(bot.id) }}>
+                    <Button variant='ghost' size='icon' aria-label={`Delete ${bot.name}`} title={`Delete ${bot.name}`} disabled={liveMode || account.isPending || account.isError || remove.isPending} onClick={() => setDeleteRequest({ id: bot.id, name: bot.name })}>
                       <Trash2 className='size-4' aria-hidden='true' />
                     </Button>
                   </div>

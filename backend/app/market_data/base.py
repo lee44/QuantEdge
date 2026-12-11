@@ -30,3 +30,15 @@ class MarketData(Protocol):
             Chronological bars.
         """
         ...
+
+    def get_daily_bars(self, symbol: str, limit: int = 30) -> list[Bar]:
+        """Return completed daily bars in chronological order.
+
+        Args:
+            symbol: Equity ticker.
+            limit: Number of completed sessions requested.
+
+        Returns:
+            Chronological completed daily bars.
+        """
+        ...

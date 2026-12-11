@@ -185,3 +185,10 @@ class BotRead(BaseModel):
     last_heartbeat_at: datetime | None
     created_at: datetime
     updated_at: datetime
+
+
+class BotActivityRead(BaseModel):
+    id: str
+    event_type: str
+    detail: str | None
+    created_at: datetime

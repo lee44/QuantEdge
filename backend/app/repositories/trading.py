@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from sqlalchemy import delete, select
+from sqlalchemy import delete, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -17,6 +17,7 @@ from app.models import (
     ExecutionRecord, PortfolioSnapshotRecord, CashFlowRecord, RiskEventRecord,
     RiskProfileRecord,
     WatchlistRecord,
+    BotActivityRecord,
     BotRecord,
     utcnow,
 )
@@ -172,9 +173,187 @@ class TradingRepository:
         with self.factory.begin() as session:
             record = session.get(BotRecord, bot_id)
             if record is not None:
+                changed = record.last_state != state or record.last_error != error
                 record.last_state = state
                 record.last_error = error
                 record.last_heartbeat_at = utcnow()
+                if changed:
+                    session.add(BotActivityRecord(bot_id=bot_id, event_type=state, detail=error))
+
+    def record_bot_activity(self, bot_id: str, event_type: str, detail: str | None = None) -> None:
+        """Append one activity event for a bot in this environment.
+
+        Args:
+            bot_id: Bot identifier.
+            event_type: Short activity category.
+            detail: Safe, user-visible event description.
+        """
+        with self.factory.begin() as session:
+            exists = session.scalar(
+                select(BotRecord.id).where(
+                    BotRecord.id == bot_id, BotRecord.environment == self.environment
+                )
+            )
+            if exists is not None:
+                session.add(
+                    BotActivityRecord(bot_id=bot_id, event_type=event_type[:40], detail=detail[:1000] if detail else None)
+                )
+
+    def list_bot_activity(self, user_id: str, bot_id: str, limit: int = 100) -> list[BotActivityRecord] | None:
+        """List recent activity after checking bot ownership and environment.
+
+        Args:
+            user_id: Bot owner.
+            bot_id: Bot identifier.
+            limit: Maximum number of events to return.
+
+        Returns:
+            Newest activity first, or None when the bot is not owned here.
+        """
+        with self.factory() as session:
+            owned = session.scalar(
+                select(BotRecord.id).where(
+                    BotRecord.id == bot_id,
+                    BotRecord.user_id == user_id,
+                    BotRecord.environment == self.environment,
+                )
+            )
+            if owned is None:
+                return None
+            return list(
+                session.scalars(
+                    select(BotActivityRecord)
+                    .where(BotActivityRecord.bot_id == bot_id)
+                    .order_by(BotActivityRecord.created_at.desc())
+                    .limit(limit)
+                ).all()
+            )
+
+    def claim_bot(self, bot_id: str, owner: str, lease_seconds: int = 300) -> bool:
+        """Atomically claim a running bot until its lease expires.
+
+        Args:
+            bot_id: Bot identifier.
+            owner: Unique worker process identifier.
+            lease_seconds: Lease duration in seconds.
+
+        Returns:
+            Whether this worker acquired the bot lease.
+        """
+        now = utcnow()
+        with self.factory.begin() as session:
+            result = session.execute(
+                update(BotRecord)
+                .where(
+                    BotRecord.id == bot_id,
+                    BotRecord.environment == self.environment,
+                    BotRecord.status == "RUNNING",
+                    or_(BotRecord.lease_expires_at.is_(None), BotRecord.lease_expires_at <= now),
+                )
+                .values(lease_owner=owner, lease_expires_at=now + timedelta(seconds=lease_seconds))
+            )
+            return result.rowcount == 1
+
+    def renew_bot_claim(self, bot_id: str, owner: str, lease_seconds: int = 300) -> bool:
+        """Renew a bot lease only while its status and owner still match.
+
+        Args:
+            bot_id: Bot identifier.
+            owner: Unique worker process identifier.
+            lease_seconds: Lease duration in seconds.
+
+        Returns:
+            Whether the lease was renewed.
+        """
+        now = utcnow()
+        with self.factory.begin() as session:
+            result = session.execute(
+                update(BotRecord)
+                .where(BotRecord.id == bot_id, BotRecord.environment == self.environment,
+                       BotRecord.status == "RUNNING", BotRecord.lease_owner == owner,
+                       BotRecord.lease_expires_at > now)
+                .values(lease_expires_at=now + timedelta(seconds=lease_seconds))
+            )
+            return result.rowcount == 1
+
+    def release_bot_claim(self, bot_id: str, owner: str) -> None:
+        """Release a bot lease owned by this worker.
+
+        Args:
+            bot_id: Bot identifier.
+            owner: Unique worker process identifier.
+        """
+        with self.factory.begin() as session:
+            session.execute(
+                update(BotRecord).where(BotRecord.id == bot_id, BotRecord.environment == self.environment,
+                                        BotRecord.lease_owner == owner)
+                .values(lease_owner=None, lease_expires_at=None)
+            )
+
+    def last_bot_processed_bar_at(self, bot_id: str) -> datetime | None:
+        """Read the last completed daily bar processed by a bot.
+
+        Args:
+            bot_id: Bot identifier.
+
+        Returns:
+            The stored bar timestamp in UTC, or None before the first evaluation.
+        """
+        with self.factory() as session:
+            value = session.scalar(
+                select(BotRecord.last_processed_bar_at).where(
+                    BotRecord.id == bot_id, BotRecord.environment == self.environment
+                )
+            )
+        if value is None:
+            return None
+        return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+
+    def mark_bot_bar_processed(self, bot_id: str, owner: str, timestamp: datetime) -> bool:
+        """Persist a processed bar only for the active worker lease.
+
+        Args:
+            bot_id: Bot identifier.
+            owner: Unique worker claim token.
+            timestamp: Completed bar timestamp.
+
+        Returns:
+            Whether the bot still owned an active lease and was updated.
+        """
+        now = utcnow()
+        normalized = timestamp.replace(tzinfo=UTC) if timestamp.tzinfo is None else timestamp.astimezone(UTC)
+        with self.factory.begin() as session:
+            result = session.execute(
+                update(BotRecord)
+                .where(
+                    BotRecord.id == bot_id, BotRecord.environment == self.environment,
+                    BotRecord.status == "RUNNING", BotRecord.lease_owner == owner,
+                    BotRecord.lease_expires_at > now,
+                    or_(BotRecord.last_processed_bar_at.is_(None), BotRecord.last_processed_bar_at < normalized),
+                )
+                .values(last_processed_bar_at=normalized)
+            )
+            return result.rowcount == 1
+
+    def bot_claim_is_active(self, bot_id: str, owner: str) -> bool:
+        """Check that a running bot still has the caller's unexpired lease.
+
+        Args:
+            bot_id: Bot identifier.
+            owner: Unique worker process identifier.
+
+        Returns:
+            Whether the claim remains active.
+        """
+        now = utcnow()
+        with self.factory() as session:
+            return session.scalar(
+                select(BotRecord.id).where(
+                    BotRecord.id == bot_id, BotRecord.environment == self.environment,
+                    BotRecord.status == "RUNNING", BotRecord.lease_owner == owner,
+                    BotRecord.lease_expires_at > now,
+                )
+            ) is not None
 
     def create_bot(self, user_id: str, name: str, strategy_id: str, symbol: str, parameters: dict[str, object]) -> BotRecord:
         """Persist a stopped bot in this trading environment.
@@ -193,6 +372,7 @@ class TradingRepository:
             record = BotRecord(user_id=user_id, name=name.strip(), strategy_id=strategy_id, symbol=symbol.upper().strip(), parameters_json=json.dumps(parameters, default=str), environment=self.environment, status="STOPPED")
             session.add(record)
             session.flush()
+            session.add(BotActivityRecord(bot_id=record.id, event_type="CREATED", detail=f"{record.symbol} · {record.strategy_id}"))
             return record
 
     def update_bot_parameters(self, bot_id: str, parameters: dict[str, object]) -> None:
@@ -252,7 +432,11 @@ class TradingRepository:
                 return None
             record.status = status
             record.last_error = None
+            if status != "RUNNING":
+                record.lease_owner = None
+                record.lease_expires_at = None
             session.flush()
+            session.add(BotActivityRecord(bot_id=bot_id, event_type="STARTED" if status == "RUNNING" else "STOPPED"))
             return record
 
     def set_risk_profile(self, user_id: str, limits: tuple[Decimal, Decimal, Decimal]) -> None:
@@ -414,6 +598,23 @@ class TradingRepository:
                                        reason="execution"))
             session.add(OrderEventRecord(order_id=record.id, status=record.status,
                                          detail=f"Cumulative broker fill {cumulative_quantity}"))
+            if record.idempotency_key.startswith("bot:"):
+                bot_id = record.idempotency_key.split(":", 2)[1]
+                bot = session.scalar(
+                    select(BotRecord).where(
+                        BotRecord.id == bot_id,
+                        BotRecord.user_id == user_id,
+                        BotRecord.environment == self.environment,
+                    )
+                )
+                if bot is not None:
+                    session.add(
+                        BotActivityRecord(
+                            bot_id=bot.id,
+                            event_type="ORDER_FILL",
+                            detail=f"Cumulative fill {cumulative_quantity} at average price {cumulative_average_price}.",
+                        )
+                    )
             session.add(PortfolioSnapshotRecord(account_id=account_record.id,
                                                 cash=account_record.cash, equity=account_record.cash))
             session.add(AuditLogRecord(user_id=user_id, event_type="order.filled",
@@ -501,6 +702,25 @@ class TradingRepository:
                     order_id=order.id, status=order.status.value, detail=order.rejection_reason
                 )
             )
+            if order.idempotency_key.startswith("bot:"):
+                bot_id = order.idempotency_key.split(":", 2)[1]
+                bot = session.scalar(
+                    select(BotRecord).where(
+                        BotRecord.id == bot_id,
+                        BotRecord.user_id == user_id,
+                        BotRecord.environment == self.environment,
+                    )
+                )
+                if bot is not None:
+                    detail = (
+                        f"Order {order.id}: {order.side.value} {order.quantity} {order.symbol}, "
+                        f"status {order.status.value}, risk {('approved' if risk_approved else 'rejected') if risk_approved is not None else 'pending'}."
+                    )
+                    if risk_reasons:
+                        detail += f" {'; '.join(risk_reasons)}."
+                    if order.rejection_reason:
+                        detail += f" {order.rejection_reason}"
+                    session.add(BotActivityRecord(bot_id=bot.id, event_type="ORDER_RESULT", detail=detail))
             if self.environment == "SIMULATION" and order.status is OrderStatus.FILLED and order.filled_average_price is not None:
                 execution_id = f"{order.id}:fill"
                 if session.scalar(select(ExecutionRecord).where(ExecutionRecord.order_id == order.id, ExecutionRecord.broker_execution_id == (order.broker_order_id or execution_id))) is None:

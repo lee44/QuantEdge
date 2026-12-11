@@ -1,7 +1,8 @@
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 from decimal import Decimal
 
 from app.domain import MONEY, Bar, Quote
+from app.market_data.sessions import NEW_YORK, is_completed_daily_bar
 
 
 class SimulatedMarketData:
@@ -49,7 +50,7 @@ class SimulatedMarketData:
             closes.append(max(prior, Decimal("0.01")))
         closes.reverse()
 
-        today = datetime.now(UTC).replace(hour=21, minute=0, second=0, microsecond=0)
+        today = datetime.now(NEW_YORK).date()
         bars: list[Bar] = []
         for index, close in enumerate(closes):
             open_price = closes[index - 1] if index else close
@@ -57,7 +58,9 @@ class SimulatedMarketData:
             bars.append(
                 Bar(
                     symbol=normalized,
-                    timestamp=today - timedelta(days=limit - index - 1),
+                    timestamp=datetime.combine(
+                        today - timedelta(days=limit - index - 1), time(16, 0), NEW_YORK
+                    ).astimezone(UTC),
                     open=open_price,
                     high=(max(open_price, close) + spread).quantize(MONEY),
                     low=max(min(open_price, close) - spread, Decimal("0.01")).quantize(MONEY),
@@ -66,3 +69,18 @@ class SimulatedMarketData:
                 )
             )
         return bars
+
+    def get_daily_bars(self, symbol: str, limit: int = 30) -> list[Bar]:
+        """Return only simulated daily bars whose New York session has closed.
+
+        Args:
+            symbol: Equity ticker.
+            limit: Number of completed sessions requested.
+
+        Returns:
+            Chronological completed daily bars.
+        """
+        bars = [bar for bar in self.get_bars(symbol, limit + 1) if is_completed_daily_bar(bar.timestamp)]
+        if len(bars) < limit:
+            raise ValueError(f"Only {len(bars)} completed simulated bars available; need {limit}")
+        return bars[-limit:]
