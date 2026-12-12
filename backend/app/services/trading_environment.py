@@ -170,6 +170,17 @@ class TradingEnvironmentService:
         Raises:
             EnvironmentUnavailable: The requested broker mode is not ready.
         """
+        previous = self.selected(user_id)
+        if previous != environment:
+            repository = TradingRepository(self.factory, previous)
+            for bot in repository.list_bots(user_id):
+                if bot.environment != previous or bot.strategy_id != "fear-rebound":
+                    continue
+                owned, pending = repository.bot_exposure(user_id, bot.id)
+                if owned != 0 or pending:
+                    raise EnvironmentUnavailable(
+                        "Close the fear rebound bot position and settle its orders before switching environments"
+                    )
         if environment == "LIVE" and not self.live_enabled:
             raise EnvironmentUnavailable("Live trading is disabled by backend configuration", 403)
         if environment in {"PAPER", "LIVE"}:

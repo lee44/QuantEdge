@@ -123,6 +123,15 @@ class TradingService:
             limit_price=limit_price,
         )
         account, kill_switch = self.repository.load_account(user_id)
+        if side is Side.SELL:
+            releasing_bot_id = None
+            if idempotency_key.startswith("bot:") and idempotency_key.endswith(":exit"):
+                releasing_bot_id = idempotency_key.split(":", 2)[1]
+            reserved, releasing = self.repository.reserved_fear_quantity(user_id, quote.symbol, releasing_bot_id)
+            held = account.positions.get(quote.symbol)
+            available = (held.quantity if held is not None else Decimal("0")) - reserved + releasing
+            if quantity > available or (releasing_bot_id is not None and quantity > releasing):
+                raise ValueError("Sell would use shares reserved for a fear rebound bot")
         if self.environment in {"PAPER", "LIVE"}:
             bound_id = self.repository.bound_broker_account(user_id)
             if not bound_id or self.broker.account_id() != bound_id:  # type: ignore[attr-defined]

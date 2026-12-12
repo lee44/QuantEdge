@@ -156,6 +156,24 @@ def test_order_submission_requires_csrf(client: TestClient) -> None:
     assert response.status_code == 403
 
 
+def test_public_orders_cannot_forge_bot_idempotency_keys(client: TestClient) -> None:
+    """A user order cannot impersonate a bot fill or establish bot ownership.
+
+    Args:
+        client: Authenticated simulation API client.
+
+    Returns:
+        None.
+    """
+    response = client.post(
+        "/api/v1/orders",
+        headers={"Idempotency-Key": "bot:forged:20261210:entry"},
+        json={"symbol": "AAPL", "side": "BUY", "quantity": "1", "order_type": "MARKET"},
+    )
+    assert response.status_code == 422
+    assert client.get("/api/v1/orders").json() == []
+
+
 def test_idempotency_key_cannot_be_reused_for_different_order(client: TestClient) -> None:
     headers = {"Idempotency-Key": "same-key-0001"}
     first = client.post(

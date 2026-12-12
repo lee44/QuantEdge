@@ -245,7 +245,10 @@ async def change_bot(bot_id: str, action: str, request: Request, user: Authentic
     if action not in {"start", "stop"}:
         raise HTTPException(status_code=404, detail="Unknown bot action")
     service = _trading(request, user)
-    record = service.repository.set_bot_status(user.id, bot_id, "RUNNING" if action == "start" else "STOPPED")
+    try:
+        record = service.repository.set_bot_status(user.id, bot_id, "RUNNING" if action == "start" else "STOPPED")
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     if record is None:
         raise HTTPException(status_code=404, detail="Bot not found")
     return _bot_read(record)
@@ -265,7 +268,11 @@ async def delete_bot(bot_id: str, request: Request, user: AuthenticatedUser = De
         None after deleting the bot.
     """
     service = _trading(request, user)
-    if not service.repository.delete_bot(user.id, bot_id):
+    try:
+        deleted = service.repository.delete_bot(user.id, bot_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if not deleted:
         raise HTTPException(status_code=404, detail="Bot not found")
 
 
@@ -906,6 +913,10 @@ async def submit_order(
     Returns:
     The resulting value.
     """
+    # Bot provenance is inferred from this reserved prefix when reconciling fills.
+    # Public orders must not be able to claim shares owned by an automated bot.
+    if idempotency_key.startswith("bot:"):
+        raise HTTPException(status_code=422, detail="Idempotency keys starting with bot: are reserved")
     service = _trading(request, user)
     try:
         order, decision, duplicate = await service.submit_order(

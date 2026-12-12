@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from ipaddress import ip_address
+from urllib.parse import urlsplit
+
 from cryptography.fernet import Fernet, InvalidToken
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
@@ -17,6 +20,37 @@ CREDENTIAL_NAMES = frozenset({
     "ollama_model", "lm_studio_model",
     "research_provider",
 })
+
+
+def validate_local_llm_host(value: str) -> str:
+    """Accept only a local OpenAI-compatible model endpoint.
+
+    Args:
+        value: User-saved model base URL.
+
+    Returns:
+        Validated URL without a trailing slash.
+
+    Raises:
+        ValueError: The URL could reach an untrusted destination or path.
+    """
+    try:
+        parsed = urlsplit(value.strip())
+        hostname = parsed.hostname
+        port = parsed.port
+    except ValueError as exc:
+        raise ValueError("Local model endpoint is invalid") from exc
+    if parsed.scheme != "http" or not hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:
+        raise ValueError("Local model endpoint must be a local HTTP URL")
+    if parsed.path.rstrip("/") not in {"", "/v1"} or port == 0:
+        raise ValueError("Local model endpoint must end at /v1")
+    if hostname not in {"localhost", "host.docker.internal"}:
+        try:
+            if not ip_address(hostname).is_loopback:
+                raise ValueError("Local model endpoint must use a loopback host")
+        except ValueError as exc:
+            raise ValueError("Local model endpoint must use a loopback host") from exc
+    return value.strip().rstrip("/")
 
 
 class CredentialUnavailable(Exception):
@@ -106,6 +140,8 @@ class CredentialService:
             raise ValueError("Credential value must be 4096 characters or fewer")
         if name == "research_provider" and value not in {"openai", "ollama", "lm_studio"}:
             raise ValueError("Unsupported research provider")
+        if name == "local_llm_host":
+            value = validate_local_llm_host(value)
         ciphertext = self._cipher().encrypt(value.encode()).decode()
         with session_scope(self.factory) as session:
             record = session.scalar(select(UserCredentialRecord).where(UserCredentialRecord.user_id == user_id, UserCredentialRecord.name == name))

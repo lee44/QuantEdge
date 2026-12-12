@@ -160,6 +160,12 @@ class TradingRepository:
             True when a matching bot was deleted, otherwise False.
         """
         with self.factory.begin() as session:
+            bot = session.scalar(select(BotRecord).where(BotRecord.id == bot_id, BotRecord.user_id == user_id, BotRecord.environment == self.environment))
+            if bot is None:
+                return False
+            owned, pending = self._bot_exposure(session, user_id, bot_id)
+            if bot.strategy_id == "fear-rebound" and (owned > 0 or pending):
+                raise ValueError("Close the bot's filled position and settle pending orders before deleting it")
             result = session.execute(
                 delete(BotRecord).where(
                     BotRecord.id == bot_id,
@@ -168,6 +174,68 @@ class TradingRepository:
                 )
             )
             return result.rowcount > 0
+
+    def _bot_exposure(self, session: Session, user_id: str, bot_id: str) -> tuple[Decimal, bool]:
+        """Derive a bot's position only from its own filled order quantities.
+
+        Args:
+            session: Active database session.
+            user_id: Bot owner.
+            bot_id: Bot identifier embedded in order idempotency keys.
+
+        Returns:
+            Net filled shares and whether an order still needs resolution.
+        """
+        orders = session.scalars(select(OrderRecord).join(AccountRecord, OrderRecord.account_id == AccountRecord.id).where(
+            AccountRecord.user_id == user_id,
+            AccountRecord.environment == self.environment,
+            OrderRecord.idempotency_key.startswith(f"bot:{bot_id}:"),
+        )).all()
+        owned = sum((order.filled_quantity if order.side == Side.BUY.value else -order.filled_quantity for order in orders), Decimal("0"))
+        pending = any(order.status in {OrderStatus.SUBMITTED.value, OrderStatus.UNKNOWN.value, OrderStatus.ACCEPTED.value, OrderStatus.APPROVED.value} for order in orders)
+        return owned, pending
+
+    def bot_exposure(self, user_id: str, bot_id: str) -> tuple[Decimal, bool]:
+        """Read a bot's fill-derived position and unresolved-order flag.
+
+        Args:
+            user_id: Bot owner.
+            bot_id: Bot identifier.
+
+        Returns:
+            Net filled shares and whether an order is pending.
+        """
+        with self.factory() as session:
+            return self._bot_exposure(session, user_id, bot_id)
+
+    def reserved_fear_quantity(self, user_id: str, symbol: str, releasing_bot_id: str | None = None) -> tuple[Decimal, Decimal]:
+        """Count filled fear-bot shares reserved from unrelated sell orders.
+
+        Args:
+            user_id: Account owner.
+            symbol: Equity being sold.
+            releasing_bot_id: Bot whose own sell may release its reserve.
+
+        Returns:
+            Total reserved shares and releasing bot's filled shares.
+        """
+        with self.factory() as session:
+            bots = session.scalars(select(BotRecord).where(
+                BotRecord.user_id == user_id,
+                BotRecord.environment == self.environment,
+                BotRecord.symbol == symbol.upper().strip(),
+                BotRecord.strategy_id == "fear-rebound",
+            )).all()
+            total = Decimal("0")
+            releasing = Decimal("0")
+            for bot in bots:
+                owned, _pending = self._bot_exposure(session, user_id, bot.id)
+                if owned < 0:
+                    raise ValueError("Fear bot fill-derived position is inconsistent")
+                total += owned
+                if bot.id == releasing_bot_id:
+                    releasing = owned
+            return total, releasing
 
     def update_bot_heartbeat(self, bot_id: str, state: str, error: str | None = None) -> None:
         with self.factory.begin() as session:
@@ -430,6 +498,10 @@ class TradingRepository:
             record = session.scalar(select(BotRecord).where(BotRecord.user_id == user_id, BotRecord.id == bot_id, BotRecord.environment == self.environment))
             if record is None:
                 return None
+            if status != "RUNNING" and record.strategy_id == "fear-rebound":
+                owned, pending = self._bot_exposure(session, user_id, bot_id)
+                if owned > 0 or pending:
+                    raise ValueError("Close the bot's filled position and settle pending orders before stopping it")
             record.status = status
             record.last_error = None
             if status != "RUNNING":

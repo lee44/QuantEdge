@@ -144,7 +144,7 @@ class StrategyDraft(BaseModel):
 class BotCreate(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     bot_type: Literal["DAY_TRADING", "LONG_TERM"] = "DAY_TRADING"
-    strategy_id: Literal["ema-trend", "sma-crossover", "long-dip-buy", "scheduled-investing"] = "ema-trend"
+    strategy_id: Literal["ema-trend", "sma-crossover", "fear-rebound", "long-dip-buy", "scheduled-investing"] = "ema-trend"
     symbol: str = Field(min_length=1, max_length=10, pattern=r"^[A-Za-z.]+$")
     fast_period: int = Field(default=5, ge=2, le=100)
     slow_period: int = Field(default=20, ge=3, le=365)
@@ -161,7 +161,7 @@ class BotCreate(BaseModel):
         Returns:
             Validated bot creation request.
         """
-        day_strategies = {"ema-trend", "sma-crossover"}
+        day_strategies = {"ema-trend", "sma-crossover", "fear-rebound"}
         long_strategies = {"long-dip-buy", "scheduled-investing"}
         if self.strategy_id not in (day_strategies if self.bot_type == "DAY_TRADING" else long_strategies):
             raise ValueError("strategy_id is not supported for this bot type")

@@ -1,11 +1,11 @@
 import asyncio
 import logging
 import sys
-from uuid import uuid4
 from contextlib import asynccontextmanager
 from decimal import Decimal
 from pathlib import Path
 from typing import Literal
+from uuid import uuid4
 
 # Allow this module to be started directly from VS Code's "Run Python File".
 # When Python executes app/main.py, it puts app/ on sys.path instead of the
@@ -13,29 +13,29 @@ from typing import Literal
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workers.tasks import evaluate_persisted_bots
 from app.api.auth import router as auth_router
 from app.api.credentials import router as credentials_router
-from app.api.trading_environment import router as trading_environment_router
 from app.api.router import router
 from app.api.simulations import router as simulations_router
+from app.api.trading_environment import router as trading_environment_router
 from app.brokers.base import BrokerAdapter
 from app.brokers.simulation import SimulatedBroker
 from app.core.config import get_settings
 from app.database import create_database_engine, create_session_factory, initialize_database
+from app.market_data.base import MarketData
 from app.market_data.cache import QuoteCache
 from app.market_data.huggingface import HuggingFaceMarketData
 from app.market_data.simulation import SimulatedMarketData
-from app.market_data.base import MarketData
 from app.realtime import EventHub
 from app.repositories.trading import TradingRepository
 from app.risk.service import RiskService
 from app.services.auth import AuthService
 from app.services.credentials import CredentialService
-from app.services.trading_environment import TradingEnvironmentService
 from app.services.trading import TradingService
+from app.services.trading_environment import TradingEnvironmentService
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
+from workers.tasks import evaluate_persisted_bots
 
 logger = logging.getLogger(__name__)
 
@@ -65,6 +65,7 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
     session_factory = create_session_factory(engine)
     simulated_market_data = SimulatedMarketData()
     market_data: MarketData = HuggingFaceMarketData(settings.huggingface_market_data_path, simulated_market_data) if settings.huggingface_market_data_path else simulated_market_data
+
     def risk_service() -> RiskService:
         """Create independent mutable risk state for a request or reconciliation.
 
@@ -86,9 +87,8 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
     app.state.risk = risk
     app.state.auth = AuthService(session_factory, settings.session_ttl_hours)
     app.state.credentials = CredentialService(session_factory, settings.credential_encryption_key.get_secret_value() if settings.credential_encryption_key else None)
-    app.state.trading_environments = TradingEnvironmentService(
-        session_factory, app.state.credentials, settings.live_trading_enabled, settings.trading_mode
-    )
+    app.state.trading_environments = TradingEnvironmentService(session_factory, app.state.credentials, settings.live_trading_enabled, settings.trading_mode)
+
     def trading_for(user_id: str) -> TradingService:
         """Resolve an authenticated user's currently selected trading service.
 
@@ -117,6 +117,8 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
                 app.state.trading,
                 owner=worker_owner,
                 selected_environment=lambda owner: app.state.trading_environments.selected(owner),
+                credentials=app.state.credentials,
+                settings=settings,
             )
             # Connected workers are resolved per user so credentials, broker
             # account binding, ledger, and selection checks cannot cross users.
@@ -125,13 +127,13 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
                 owners = {bot.user_id for bot in repository.list_running_bots()}
                 for user_id in owners:
                     try:
-                        service = app.state.trading_environments.resolve_environment(
-                            user_id, connected_environment, market_data, risk_service(), events.publish
-                        )
+                        service = app.state.trading_environments.resolve_environment(user_id, connected_environment, market_data, risk_service(), events.publish)
                         await evaluate_persisted_bots(
                             service,
                             owner=worker_owner,
                             selected_environment=lambda owner: app.state.trading_environments.selected(owner),
+                            credentials=app.state.credentials,
+                            settings=settings,
                         )
                     except Exception:
                         # A single unavailable account must not affect other users.
@@ -139,6 +141,7 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
 
     if settings.bot_worker_enabled:
         app.state.bot_task = asyncio.create_task(evaluate_bots_periodically())
+
     async def poll_connected_orders() -> None:
         """Recover each user's pending broker orders in their original environment."""
         connected_environments: tuple[Literal["PAPER", "LIVE"], ...] = ("PAPER", "LIVE")
@@ -152,7 +155,11 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
                 for user_id in {owner for owner, _ in pending}:
                     try:
                         service = app.state.trading_environments.resolve_environment(
-                            user_id, connected_environment, market_data, risk_service(), events.publish,
+                            user_id,
+                            connected_environment,
+                            market_data,
+                            risk_service(),
+                            events.publish,
                             for_reconciliation=True,
                         )
                         await asyncio.to_thread(service.reconcile, user_id)

@@ -12,6 +12,18 @@ def test_bot_accepts_supported_moving_average_strategies() -> None:
         assert BotCreate(name="Trend", symbol="AAPL", strategy_id=strategy_id).strategy_id == strategy_id
 
 
+def test_fear_rebound_is_day_trading_only() -> None:
+    """News-driven automated orders stay inside the day trading bot type.
+
+    Returns:
+        None.
+    """
+    bot = BotCreate(name="Fear rebound", symbol="AAPL", bot_type="DAY_TRADING", strategy_id="fear-rebound")
+    assert bot.strategy_id == "fear-rebound"
+    with pytest.raises(ValidationError):
+        BotCreate(name="Fear rebound", symbol="AAPL", bot_type="LONG_TERM", strategy_id="fear-rebound")
+
+
 def test_bot_rejects_research_only_strategy() -> None:
     """A strategy without worker execution cannot be started as a bot."""
     with pytest.raises(ValidationError):

@@ -55,6 +55,7 @@ export type ScreenerRow = { symbol: string; last: string; change_percent: string
 export type DiscoverPriceRow = { symbol: string; price: number; change_percent: number; volume: number | null; reason: string; as_of: string };
 export type DiscoverNewsRow = { symbol: string; article_count: number; reason: string; as_of: string; articles: Array<{ headline: string; url: string; source: string; published_at: string }> };
 export type DiscoverResults = { source: 'ALPACA'; as_of: string; rising_today: DiscoverPriceRow[]; upward_trend: DiscoverPriceRow[]; in_news: DiscoverNewsRow[]; errors: { rising_today?: string; upward_trend?: string; in_news?: string } };
+export type BotStrategyId = 'ema-trend' | 'sma-crossover' | 'fear-rebound' | 'long-dip-buy' | 'scheduled-investing';
 export type Bot = { id: string; name: string; strategy_id: string; bot_type: 'DAY_TRADING' | 'LONG_TERM'; symbol: string; parameters: { fast_period: number; slow_period: number; quantity: string; drop_percent?: string; investment_amount?: string; frequency_count?: number; frequency_unit?: 'hours' | 'days' | 'weeks' | 'months' }; environment: string; status: string; last_state: string | null; last_error: string | null; last_heartbeat_at: string | null; created_at: string; updated_at: string };
 export type BotActivity = { id: string; event_type: string; detail: string | null; created_at: string };
 export type SimulationStatus = 'QUEUED' | 'RUNNING' | 'SUCCEEDED' | 'FAILED';

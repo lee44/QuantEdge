@@ -4,37 +4,47 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Activity as ActivityIcon, Info, Trash2 } from 'lucide-react'
 import { AppShell } from '@/components/app-shell'
 import { PageSkeleton } from '@/components/page-skeleton'
-import { api } from '@/lib/api'
+import { api, type BotStrategyId } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { PageHeader, PageLayout, SectionHeading, emptyStateClass, fieldLabelClass } from '@/components/page-layout'
 import { Card, CardContent, CardHeader } from '@/components/ui/card'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { ClickTooltip } from '@/components/ui/click-tooltip'
 
 type BotType = 'DAY_TRADING' | 'LONG_TERM'
 type FrequencyUnit = 'hours' | 'days' | 'weeks' | 'months'
-type BotStrategy = 'ema-trend' | 'sma-crossover' | 'long-dip-buy' | 'scheduled-investing'
-
 const strategyNames: Record<string, string> = {
   'ema-trend': 'EMA trend',
   'sma-crossover': 'SMA crossover',
+  'fear-rebound': 'Fear rebound',
   'long-dip-buy': 'Buy the Dip',
   'scheduled-investing': 'Scheduled investing',
 }
 
-const strategyDescriptions: Record<BotStrategy, string> = {
+const strategyDescriptions: Record<BotStrategyId, string> = {
   'ema-trend':
     'Fast and slow periods count completed daily closing prices; for example, 5 and 20 compare a short trend with a longer one. EMA weights recent prices more heavily. The bot proposes a buy whenever the fast EMA is above the slow EMA, or a sell when it is below. It can propose another order on a later daily bar while that relationship persists; this is not limited to the crossing day.',
   'sma-crossover':
     'Fast and slow periods count completed daily closing prices; for example, 5 and 20. SMA gives each close in its period equal weight, so it reacts more gradually than EMA. The bot proposes a buy whenever the fast SMA is above the slow SMA, or a sell when it is below. Despite its name, it does not wait for a new crossover and can propose another order on a later daily bar.',
+  'fear-rebound':
+    'Uses fresh Alpaca news linked to this symbol and your selected local Ollama or LM Studio model to assess fear and uncertainty. A positive prior price trend, intraday dip and rebound, and volume must also agree. It enters at most once per market session and attempts to sell only its own filled shares near 3:45 p.m. ET. News and the local model must be available even in simulation. Missing or stale inputs prevent new entries; every order still passes risk checks.',
   'long-dip-buy':
     'The bot proposes a small buy when the latest completed daily close is at least the selected percentage below the prior close. The minimum interval controls how often buys may occur. It only buys and never sells.',
   'scheduled-investing':
     'Uses a current quote to size a whole-share buy at each weekly or monthly interval, regardless of price movement. The actual market fill may cost more or less than the selected amount. It only buys and never sells.',
 }
 
-function StrategyOption({ id }: { id: BotStrategy }) {
+/** Render one strategy in the shared selector.
+ *
+ * Args:
+ *   id: Strategy identifier accepted by the bot API.
+ *
+ * Returns:
+ *   Select option with the strategy name.
+ */
+function StrategyOption({ id }: { id: BotStrategyId }) {
   return <SelectItem value={id}>{strategyNames[id]}</SelectItem>
 }
 
@@ -43,11 +53,30 @@ function FieldLabel({ children, description }: { children: React.ReactNode; desc
     <span className='flex items-center gap-1.5'>
       {children}
       {description && (
-        <span title={description} aria-label={description} className='inline-flex cursor-help'>
+        <ClickTooltip aria-label={`${description} information`} content={description} className='align-middle'>
           <Info className='size-3.5 text-[#7f91a5]' aria-hidden='true' />
-        </span>
+        </ClickTooltip>
       )}
     </span>
+  )
+}
+
+/** Show the complete strategy guidance in a readable, sized help panel.
+ *
+ * Args:
+ *   botType: Strategy group currently selected in the form.
+ *
+ * Returns:
+ *   Label help control with a wrapped, scrollable description panel.
+ */
+function StrategyHelp({ botType }: { botType: BotType }) {
+  const ids: BotStrategyId[] = botType === 'DAY_TRADING'
+    ? ['ema-trend', 'sma-crossover', 'fear-rebound']
+    : ['long-dip-buy', 'scheduled-investing']
+  return (
+    <ClickTooltip aria-label='Strategy information' content={ids.map((id) => <p key={id} className='mb-3 last:mb-0'><strong className='text-[#f3f7fb]'>{strategyNames[id]}</strong><br />{strategyDescriptions[id]}</p>)}>
+      <Info className='size-3.5 text-[#7f91a5]' aria-hidden='true' />
+    </ClickTooltip>
   )
 }
 
@@ -64,7 +93,7 @@ export default function BotsPage() {
   const mode = liveMode ? 'live' : account.data?.trading_mode?.toUpperCase() === 'PAPER' ? 'paper' : 'simulation'
   const [name, setName] = useState('')
   const [symbol, setSymbol] = useState('AAPL')
-  const [strategyId, setStrategyId] = useState<BotStrategy>('ema-trend')
+  const [strategyId, setStrategyId] = useState<BotStrategyId>('ema-trend')
   const [botType, setBotType] = useState<BotType>('DAY_TRADING')
   const [fastPeriod, setFastPeriod] = useState('5')
   const [slowPeriod, setSlowPeriod] = useState('20')
@@ -172,9 +201,9 @@ export default function BotsPage() {
                 <p className='sm:col-span-2 text-xs text-[#7f91a5]'>Long term bots only propose buys. Scheduled investing uses a current quote; dip buying uses completed daily bars.</p>
               )}
               <div className={fieldLabelClass}>
-                <FieldLabel description={strategyDescriptions[strategyId]}>Strategy</FieldLabel>
+                <span className='flex items-center gap-1.5'>Strategy <StrategyHelp botType={botType} /></span>
                 <Select value={strategyId} onValueChange={(value) => {
-                  setStrategyId(value as BotStrategy)
+                  setStrategyId(value as BotStrategyId)
                   if (value === 'scheduled-investing' && !['weeks', 'months'].includes(frequencyUnit)) setFrequencyUnit('weeks')
                 }}>
                   <SelectTrigger className='mt-2' aria-label='Strategy'>
@@ -185,6 +214,7 @@ export default function BotsPage() {
                       <>
                         <StrategyOption id='ema-trend' />
                         <StrategyOption id='sma-crossover' />
+                        <StrategyOption id='fear-rebound' />
                       </>
                     ) : (
                       <>
@@ -195,6 +225,11 @@ export default function BotsPage() {
                   </SelectContent>
                 </Select>
               </div>
+              {strategyId === 'fear-rebound' && (
+                <p className='sm:col-span-2 text-xs text-[#7f91a5]'>
+                  Select Ollama or LM Studio and save its model in Settings. This strategy also needs fresh Alpaca news and market data, including in simulation. It enters at most once per session and seeks to exit its filled position near 3:45 p.m. ET.
+                </p>
+              )}
               {botType === 'LONG_TERM' ? (
                 strategyId === 'scheduled-investing' ? (
                 <label className={fieldLabelClass}>
@@ -241,7 +276,7 @@ export default function BotsPage() {
                   </div>
                 </>
               )}
-              {botType === 'DAY_TRADING' && (
+              {botType === 'DAY_TRADING' && strategyId !== 'fear-rebound' && (
                 <div className='sm:col-span-2 grid grid-cols-2 gap-3'>
                   <label className={fieldLabelClass}>
                     <FieldLabel description='Number of completed daily bars used for the faster average.'>Fast period</FieldLabel>
@@ -266,7 +301,7 @@ export default function BotsPage() {
                     Number(frequencyCount) > 365 ||
                     (strategyId === 'long-dip-buy' && (Number(dropPercent) <= 0 || Number(dropPercent) > 50)) ||
                     (strategyId === 'scheduled-investing' && (!investmentAmount || !/^\d+(\.\d{1,2})?$/.test(investmentAmount) || Number(investmentAmount) < 0.01)))) ||
-                (botType === 'DAY_TRADING' &&
+                (botType === 'DAY_TRADING' && strategyId !== 'fear-rebound' &&
                   (!Number.isInteger(Number(fastPeriod)) || !Number.isInteger(Number(slowPeriod)) || Number(fastPeriod) < 2 || Number(slowPeriod) <= Number(fastPeriod))) ||
                 create.isPending
               }
@@ -359,7 +394,7 @@ export default function BotsPage() {
                         ? bot.strategy_id === 'scheduled-investing'
                           ? ` · $${bot.parameters.investment_amount} per purchase · Every ${bot.parameters.frequency_count} ${bot.parameters.frequency_unit}`
                           : ` · ${bot.parameters.drop_percent}% dip · Every ${bot.parameters.frequency_count} ${bot.parameters.frequency_unit}`
-                        : ` · ${bot.parameters.fast_period}/${bot.parameters.slow_period}`}{' '}
+                        : bot.strategy_id === 'fear-rebound' ? '' : ` · ${bot.parameters.fast_period}/${bot.parameters.slow_period}`}{' '}
                       {bot.strategy_id !== 'scheduled-investing' && ` · Qty ${bot.parameters.quantity}`}
                     </span>
                     <span className={bot.status === 'RUNNING' ? 'rounded-full bg-[#16351f] px-2 py-1 text-[#4ade80]' : 'rounded-full bg-[#111b27] px-2 py-1'}>

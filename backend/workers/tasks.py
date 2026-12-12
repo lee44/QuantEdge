@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from collections.abc import Callable
+from typing import Any
 import logging
 from uuid import uuid4
 
@@ -15,6 +16,10 @@ from app.strategies.long_term import LongTermDipBuy, ScheduledInvesting
 from workers.locks import InMemoryBotLock
 from app.services.trading import TradingService
 from app.market_data.sessions import NEW_YORK, session_date
+from app.services.fear_news import CredentialReader, _alpaca_keys, assess_fear_news
+from app.services.alpaca_market import alpaca_bars, alpaca_intraday_bars, alpaca_quote
+from app.strategies.fear_rebound import EXIT_START, SESSION_END, entry_signal
+import asyncio
 
 logger = logging.getLogger(__name__)
 
@@ -74,6 +79,8 @@ async def evaluate_persisted_bots(
     trading: TradingService,
     owner: str = "local-worker",
     selected_environment: Callable[[str], str] | None = None,
+    credentials: CredentialReader | None = None,
+    settings: Any | None = None,
 ) -> None:
     """Evaluate running bots and submit only through TradingService's risk gate.
 
@@ -81,6 +88,8 @@ async def evaluate_persisted_bots(
         trading: Active environment's trading service.
         owner: Lock owner for this worker process.
         selected_environment: Current user environment lookup, when persisted selections are enabled.
+        credentials: User-scoped saved integration settings.
+        settings: Backend local model endpoint defaults.
 
     Returns:
         None.
@@ -101,6 +110,11 @@ async def evaluate_persisted_bots(
             parameters = json.loads(bot.parameters_json)
             bot_type = parameters.get("bot_type", "DAY_TRADING")
             quantity = Decimal(str(parameters["quantity"]))
+            if bot.strategy_id == "fear-rebound":
+                if bot_type != "DAY_TRADING":
+                    raise ValueError("Fear rebound strategy requires a day trading bot")
+                await _evaluate_fear_bot(trading, bot, quantity, claim_owner, selected_environment, credentials, settings)
+                continue
             strategy: Strategy
             if bot_type == "DAY_TRADING":
                 strategy_types: dict[str, type[EmaTrendStrategy] | type[SmaCrossoverStrategy]] = {
@@ -207,3 +221,97 @@ async def evaluate_persisted_bots(
                 trading.repository.release_bot_claim(bot.id, claim_owner)
             except Exception:
                 logger.exception("Unable to release bot lease for %s", bot.id)
+
+
+async def _evaluate_fear_bot(
+    trading: TradingService,
+    bot: Any,
+    quantity: Decimal,
+    claim_owner: str,
+    selected_environment: Callable[[str], str] | None,
+    credentials: CredentialReader | None,
+    settings: Any | None,
+) -> None:
+    """Evaluate an intraday fear entry or fill-derived same-day exit.
+
+    Args:
+        trading: Active environment's risk-gated trading service.
+        bot: Persisted bot record.
+        quantity: Configured entry share count.
+        claim_owner: Current worker lease owner.
+        selected_environment: User's selected environment lookup.
+        credentials: Saved local model and Alpaca configuration.
+        settings: Backend local model endpoint defaults.
+
+    Returns:
+        None after recording a heartbeat or submitting through TradingService.
+    """
+    if trading.environment not in {"SIMULATION", "PAPER"}:
+        raise ValueError("Fear rebound bots cannot trade live")
+    now = datetime.now(UTC)
+    eastern = now.astimezone(NEW_YORK)
+    local_time = eastern.time().replace(tzinfo=None)
+    owned, pending = trading.repository.bot_exposure(bot.user_id, bot.id)
+    if owned < 0:
+        raise ValueError("Bot fill-derived position is inconsistent")
+    if pending:
+        trading.repository.update_bot_heartbeat(bot.id, "WAITING_ORDER")
+        return
+    if owned > 0:
+        if local_time < EXIT_START:
+            trading.repository.update_bot_heartbeat(bot.id, "HOLDING")
+            return
+        if eastern.weekday() >= 5 or local_time >= SESSION_END:
+            trading.repository.update_bot_heartbeat(bot.id, "EXIT_OVERDUE", "Bot still owns filled shares; market session is closed")
+            return
+        if selected_environment is not None and selected_environment(bot.user_id) != trading.environment:
+            trading.repository.update_bot_heartbeat(bot.id, "STOPPED_ENVIRONMENT")
+            return
+        if not trading.repository.renew_bot_claim(bot.id, claim_owner):
+            trading.repository.update_bot_heartbeat(bot.id, "STOPPED_BEFORE_SUBMIT")
+            return
+        key = f"bot:{bot.id}:{eastern:%Y%m%d}:exit"
+        _order, decision, _duplicate = await trading.submit_order(
+            symbol=bot.symbol, side=Side.SELL, quantity=owned, order_type=OrderType.MARKET,
+            idempotency_key=key, user_id=bot.user_id,
+        )
+        trading.repository.update_bot_heartbeat(bot.id, "EXIT_SUBMITTED" if decision.approved else "EXIT_REJECTED")
+        return
+    if eastern.weekday() >= 5 or local_time >= EXIT_START:
+        trading.repository.update_bot_heartbeat(bot.id, "WAITING_SESSION")
+        return
+    last_buy_at = trading.repository.last_bot_buy_at(bot.user_id, bot.id)
+    if last_buy_at is not None and session_date(last_buy_at) == eastern.date():
+        trading.repository.update_bot_heartbeat(bot.id, "WAITING_NEXT_SESSION")
+        return
+    if credentials is None or settings is None:
+        raise ValueError("Fear news settings are unavailable")
+    api_key, secret_key = _alpaca_keys(bot.user_id, credentials)
+    assessment = await assess_fear_news(bot.user_id, bot.symbol, credentials, settings, now)
+    if assessment is None:
+        trading.repository.update_bot_heartbeat(bot.id, "WAITING_NEWS")
+        return
+    daily, minutes, raw_quote = await asyncio.gather(
+        asyncio.to_thread(alpaca_bars, bot.symbol, api_key, secret_key),
+        asyncio.to_thread(alpaca_intraday_bars, bot.symbol, "today", api_key, secret_key),
+        asyncio.to_thread(alpaca_quote, bot.symbol, api_key, secret_key),
+    )
+    quote_at = datetime.fromisoformat(str(raw_quote["t"]).replace("Z", "+00:00"))
+    if quote_at.tzinfo is None:
+        raise ValueError("Alpaca quote has no timezone")
+    if not entry_signal(assessment, daily, minutes, quote_at.astimezone(UTC), now):
+        trading.repository.update_bot_heartbeat(bot.id, "NO_SIGNAL")
+        return
+    if selected_environment is not None and selected_environment(bot.user_id) != trading.environment:
+        trading.repository.update_bot_heartbeat(bot.id, "STOPPED_ENVIRONMENT")
+        return
+    if not trading.repository.renew_bot_claim(bot.id, claim_owner):
+        trading.repository.update_bot_heartbeat(bot.id, "STOPPED_BEFORE_SUBMIT")
+        return
+    key = f"bot:{bot.id}:{eastern:%Y%m%d}:entry"
+    _order, decision, _duplicate = await trading.submit_order(
+        symbol=bot.symbol, side=Side.BUY, quantity=quantity, order_type=OrderType.MARKET,
+        idempotency_key=key, user_id=bot.user_id,
+    )
+    trading.repository.record_bot_activity(bot.id, "FEAR_SIGNAL", f"Fear {assessment.fear}, uncertainty {assessment.uncertainty}, temporary {assessment.transient}; articles {', '.join(assessment.article_ids)}")
+    trading.repository.update_bot_heartbeat(bot.id, "ENTRY_SUBMITTED" if decision.approved else "ENTRY_REJECTED")
