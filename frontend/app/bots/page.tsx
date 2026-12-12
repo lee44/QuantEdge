@@ -406,9 +406,9 @@ export default function BotsPage() {
                     <Button variant='secondary' size='sm' disabled={liveMode || account.isPending || account.isError} onClick={() => change.mutate({ id: bot.id, action: bot.status === 'RUNNING' ? 'stop' : 'start' })}>
                       {bot.status === 'RUNNING' ? 'Stop' : 'Start'}
                     </Button>
-                    <Button variant='ghost' size='icon' aria-label={`Delete ${bot.name}`} title={`Delete ${bot.name}`} disabled={liveMode || account.isPending || account.isError || remove.isPending} onClick={() => setDeleteRequest({ id: bot.id, name: bot.name })}>
+                    <ClickTooltip asChild aria-label={`Delete ${bot.name}`} content={`Delete ${bot.name}`}><Button variant='ghost' size='icon' aria-label={`Delete ${bot.name}`} disabled={liveMode || account.isPending || account.isError || remove.isPending} onClick={() => setDeleteRequest({ id: bot.id, name: bot.name })}>
                       <Trash2 className='size-4' aria-hidden='true' />
-                    </Button>
+                    </Button></ClickTooltip>
                   </div>
                 ))}
               </div>

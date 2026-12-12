@@ -9,6 +9,9 @@ export interface ClickTooltipProps {
   children: React.ReactNode
   content: React.ReactNode
   className?: string
+  triggerClassName?: string
+  asChild?: boolean
+  disabled?: boolean
 }
 
 /** Provide a click-persistent tooltip that closes outside the control.
@@ -18,11 +21,14 @@ export interface ClickTooltipProps {
  *   children: Trigger content, usually an information icon.
  *   content: Tooltip content shown while open.
  *   className: Optional classes for the positioned wrapper.
+ *   triggerClassName: Optional classes for the trigger button.
+ *   asChild: Preserve an existing control's click behavior and show help on hover.
+ *   disabled: Hide the tooltip when its label is already visible.
  *
  * Returns:
  *   A keyboard-accessible click-to-toggle tooltip.
  */
-export function ClickTooltip({ "aria-label": ariaLabel, children, content, className }: ClickTooltipProps) {
+export function ClickTooltip({ "aria-label": ariaLabel, children, content, className, triggerClassName, asChild = false, disabled = false }: ClickTooltipProps) {
   const [open, setOpen] = React.useState(false)
   const [pinned, setPinned] = React.useState(false)
   const [position, setPosition] = React.useState({ left: 0, top: 0, maxWidth: 384 })
@@ -74,13 +80,15 @@ export function ClickTooltip({ "aria-label": ariaLabel, children, content, class
   return (
     <span
       ref={rootRef}
-      className={cn("relative inline-flex", className)}
-      onMouseEnter={(event) => showTooltip(event.currentTarget)}
+      className={cn(asChild ? "contents" : "relative inline-flex", className)}
+      onMouseEnter={(event) => {
+        if (!disabled) showTooltip(asChild ? (rootRef.current?.firstElementChild as HTMLElement | null) ?? event.currentTarget : event.currentTarget)
+      }}
       onMouseLeave={() => {
         if (!pinned) closeTimer.current = setTimeout(() => setOpen(false), 250)
       }}
     >
-      <button
+      {asChild ? children : <button
         type="button"
         aria-label={ariaLabel}
         aria-expanded={open}
@@ -94,10 +102,10 @@ export function ClickTooltip({ "aria-label": ariaLabel, children, content, class
             showTooltip(event.currentTarget)
           }
         }}
-        className="inline-flex cursor-help rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38d6c7]"
+        className={cn("inline-flex cursor-help rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38d6c7]", triggerClassName)}
       >
         {children}
-      </button>
+      </button>}
       {open && typeof document !== "undefined" && createPortal(
         <div
           ref={tooltipRef}

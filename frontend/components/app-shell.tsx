@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
 import { AuthGate } from '@/components/auth-gate'
 import { Button } from '@/components/ui/button'
+import { ClickTooltip } from '@/components/ui/click-tooltip'
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
 import { api } from '@/lib/api'
@@ -63,15 +64,13 @@ function AuthenticatedShell({ children }: { children: React.ReactNode }) {
             <strong className='block text-base'>QuantEdge</strong>
             <small className='mt-1 block text-xs tracking-[2px] text-[#7f91a5]'>AI TRADING</small>
           </div>}
-          <Button variant='ghost' size='icon' className={cn('shrink-0 text-[#8da0b3] hover:bg-[#102521] hover:text-[#dffffc]', sidebarCollapsed ? 'pointer-events-none absolute inset-0 m-auto opacity-0 transition-opacity duration-200 group-hover:pointer-events-auto group-hover:opacity-100' : 'ml-auto')} onClick={() => setSidebarCollapsed((collapsed) => !collapsed)} aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'} title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}>
+          <ClickTooltip asChild aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'} content={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}><Button variant='ghost' size='icon' className={cn('shrink-0 text-[#8da0b3] hover:bg-[#102521] hover:text-[#dffffc]', sidebarCollapsed ? 'pointer-events-none absolute inset-0 m-auto opacity-0 transition-opacity duration-200 group-hover:pointer-events-auto group-hover:opacity-100' : 'ml-auto')} onClick={() => setSidebarCollapsed((collapsed) => !collapsed)} aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}>
             {sidebarCollapsed ? <PanelLeftOpen className='size-[17px]' /> : <PanelLeftClose className='size-[17px]' />}
-          </Button>
+          </Button></ClickTooltip>
         </div>
         <nav className='grid gap-1' aria-label='Primary navigation'>
           {links.map(([href, label, Icon]) => (
-            <Link
-              key={href}
-              title={sidebarCollapsed ? label : undefined}
+            <ClickTooltip key={href} asChild disabled={!sidebarCollapsed} aria-label={label} content={label}><Link
               className={cn(
                 'flex items-center gap-3 rounded-lg px-3 py-2.5 text-[#8da0b3] transition-colors hover:bg-[#102521] hover:text-[#dffffc]',
                 sidebarCollapsed && 'justify-center px-0',
@@ -81,13 +80,13 @@ function AuthenticatedShell({ children }: { children: React.ReactNode }) {
             >
               <Icon className='size-[17px] shrink-0' />
               {!sidebarCollapsed && <span>{label}</span>}
-            </Link>
+            </Link></ClickTooltip>
           ))}
         </nav>
         <div className='mt-auto grid gap-1'>
-          <Link title={sidebarCollapsed ? 'Settings' : undefined} className={cn('flex items-center gap-3 rounded-lg px-3 py-2.5 text-[#8da0b3] hover:bg-[#102521] hover:text-[#dffffc]', sidebarCollapsed && 'justify-center px-0')} href='/settings'>
+          <ClickTooltip asChild disabled={!sidebarCollapsed} aria-label='Settings' content='Settings'><Link className={cn('flex items-center gap-3 rounded-lg px-3 py-2.5 text-[#8da0b3] hover:bg-[#102521] hover:text-[#dffffc]', sidebarCollapsed && 'justify-center px-0')} href='/settings'>
             <Settings className='size-[17px] shrink-0' /> {!sidebarCollapsed && 'Settings'}
-          </Link>
+          </Link></ClickTooltip>
         </div>
       </aside>
       <main className='min-w-0'>

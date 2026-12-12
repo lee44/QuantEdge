@@ -23,6 +23,7 @@ import {
 import { AppShell } from '@/components/app-shell'
 import { PageSkeleton } from '@/components/page-skeleton'
 import { Button } from '@/components/ui/button'
+import { ClickTooltip } from '@/components/ui/click-tooltip'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -108,13 +109,13 @@ const numericParameterDefaults: Record<string, Record<string, string>> = {
 
 function InfoLabel({ label, description }: { label: string; description: string }) {
   return (
-    <span
-      className='cursor-pointer border-b border-dotted border-[#7f91a5] transition-colors hover:border-[#38d6c7] hover:text-[#38d6c7]'
-      title={description}
+    <ClickTooltip
       aria-label={`${label}: ${description}`}
+      content={description}
+      triggerClassName='border-b border-dotted border-[#7f91a5] transition-colors hover:border-[#38d6c7] hover:text-[#38d6c7]'
     >
       {label}
-    </span>
+    </ClickTooltip>
   )
 }
 
@@ -122,14 +123,13 @@ function InputLabel({ label, description }: { label: string; description: string
   return (
     <span className='flex items-center gap-1.5'>
       {label}
-      <button
-        type='button'
-        className='text-[#7f91a5] transition-colors hover:text-[#38d6c7] focus:outline-none focus:ring-1 focus:ring-[#38d6c7]'
-        title={description}
+      <ClickTooltip
         aria-label={`About ${label}`}
+        content={description}
+        triggerClassName='text-[#7f91a5] transition-colors hover:text-[#38d6c7]'
       >
         <Info className='size-3.5' />
-      </button>
+      </ClickTooltip>
     </span>
   )
 }
@@ -270,25 +270,15 @@ function PeriodPairs({ fastPeriods, slowPeriods, onChange }: { fastPeriods: stri
       <div className='grid grid-cols-[1fr_1fr_2.5rem] gap-2'>
         <span className='flex items-center gap-1.5'>
           Short-term EMA{' '}
-          <button
-            type='button'
-            className='text-[#7f91a5] transition-colors hover:text-[#38d6c7] focus:outline-none focus:ring-1 focus:ring-[#38d6c7]'
-            title='Faster signals that react more quickly to recent price changes.'
-            aria-label='About short-term EMA periods'
-          >
+          <ClickTooltip aria-label='About short-term EMA periods' content='Faster signals that react more quickly to recent price changes.' triggerClassName='text-[#7f91a5] transition-colors hover:text-[#38d6c7]'>
             <Info className='size-3.5' />
-          </button>
+          </ClickTooltip>
         </span>
         <span className='flex items-center gap-1.5'>
           Long-term EMA{' '}
-          <button
-            type='button'
-            className='text-[#7f91a5] transition-colors hover:text-[#38d6c7] focus:outline-none focus:ring-1 focus:ring-[#38d6c7]'
-            title='Slower trend baseline used for comparison.'
-            aria-label='About long-term EMA periods'
-          >
+          <ClickTooltip aria-label='About long-term EMA periods' content='Slower trend baseline used for comparison.' triggerClassName='text-[#7f91a5] transition-colors hover:text-[#38d6c7]'>
             <Info className='size-3.5' />
-          </button>
+          </ClickTooltip>
         </span>
         <span />
       </div>
@@ -834,17 +824,16 @@ export default function SimulationsPage() {
                             <span className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide ${isRunning ? 'border-[#f2d28c66] bg-[#2a2415] text-[#f2d28c]' : isFailed ? 'border-[#f07f7f66] bg-[#2a1518] text-[#ffb5b5]' : 'border-[#38d6c766] bg-[#102a28] text-[#7ff3e7]'}`}>
                               {isRunning ? 'In progress' : isFailed ? 'Failed' : 'Complete'}
                             </span>
-                            <Button
+                            <ClickTooltip asChild aria-label={`Delete ${item.name}`} content='Delete simulation'><Button
                               type='button'
                               variant='ghost'
                               size='icon'
                               className='size-7 shrink-0 text-[#f2a6a6] opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 hover:text-[#ffb5b5]'
                               aria-label={`Delete ${item.name}`}
-                              title='Delete simulation'
                               onClick={() => setDeleteRequest({ id: item.id, name: item.name })}
                             >
                               <Trash2 />
-                            </Button>
+                            </Button></ClickTooltip>
                           </div>
                           <div className='mt-2 text-[#7f91a5]'>
                             {!isRunning && (isFailed ? (
@@ -943,17 +932,16 @@ export default function SimulationsPage() {
             >
               <DialogHeader className='pr-20'>
                 <div className='absolute right-12 top-4 flex gap-1'>
-                  <Button
+                  <ClickTooltip asChild aria-label={resultsDialogFullscreen ? 'Exit full screen' : 'Full screen'} content={resultsDialogFullscreen ? 'Exit full screen' : 'Full screen'}><Button
                     type='button'
                     variant='ghost'
                     size='icon'
                     className='size-7'
                     aria-label={resultsDialogFullscreen ? 'Exit full screen' : 'Full screen'}
-                    title={resultsDialogFullscreen ? 'Exit full screen' : 'Full screen'}
                     onClick={() => setResultsDialogFullscreen((value) => !value)}
                   >
                     {resultsDialogFullscreen ? <Minimize2 /> : <Expand />}
-                  </Button>
+                  </Button></ClickTooltip>
                 </div>
                 <DialogTitle>{simulation ? simulation.name : 'Loading simulation results'}</DialogTitle>
                 <DialogDescription>
@@ -1192,14 +1180,13 @@ export default function SimulationsPage() {
                                     <div className='mb-3 flex items-center justify-between text-[11px] text-[#7f91a5]'>
                                       <span className='flex items-center gap-1'>
                                         <span>Indexed price movement (start = 100)</span>
-                                        <button
-                                          type='button'
-                                          className='inline-flex size-4 items-center justify-center rounded-full text-[#7f91a5] transition-colors hover:bg-[#162733] hover:text-[#38d6c7]'
-                                          title='The benchmark is a comparison baseline, not an equivalent asset. Each line is rebased to 100 so assets with different prices can be compared by relative movement. Use the metrics above to compare strategy performance; hover a trade for its actual execution price.'
+                                        <ClickTooltip
                                           aria-label='About indexed benchmark comparison'
+                                          content='The benchmark is a comparison baseline, not an equivalent asset. Each line is rebased to 100 so assets with different prices can be compared by relative movement. Use the metrics above to compare strategy performance; hover a trade for its actual execution price.'
+                                          triggerClassName='size-4 items-center justify-center rounded-full text-[#7f91a5] transition-colors hover:bg-[#162733] hover:text-[#38d6c7]'
                                         >
                                           <Info className='size-3' />
-                                        </button>
+                                        </ClickTooltip>
                                       </span>
                                       <span className='flex gap-3'>
                                         <span className='text-[#38d6c7]'>■ Buy</span>
@@ -1209,13 +1196,12 @@ export default function SimulationsPage() {
                                     </div>
                                     {maxChartDayOffset > 0 && (
                                       <div className='mb-3 flex items-center justify-between gap-2 text-[11px] text-[#7f91a5]'>
-                                        <Button
+                                        <ClickTooltip asChild aria-label='Previous day' content='Previous day'><Button
                                           type='button'
                                           size='icon'
                                           variant='ghost'
                                           className='size-7'
                                           aria-label='Previous day'
-                                          title='Previous day'
                                           disabled={chartDayOffset === 0}
                                           onClick={() => {
                                             setChartDayOffsets((current) => ({ ...current, [resultKey]: chartDayOffset - 1 }))
@@ -1224,15 +1210,14 @@ export default function SimulationsPage() {
                                           }}
                                         >
                                           <ArrowLeft />
-                                        </Button>
+                                        </Button></ClickTooltip>
                                         <span className='text-[#b9c8d5]'>{new Date(chartWindowStart).toISOString().slice(0, 10)}</span>
-                                        <Button
+                                        <ClickTooltip asChild aria-label='Next day' content='Next day'><Button
                                           type='button'
                                           size='icon'
                                           variant='ghost'
                                           className='size-7'
                                           aria-label='Next day'
-                                          title='Next day'
                                           disabled={chartDayOffset >= maxChartDayOffset}
                                           onClick={() => {
                                             setChartDayOffsets((current) => ({ ...current, [resultKey]: chartDayOffset + 1 }))
@@ -1241,7 +1226,7 @@ export default function SimulationsPage() {
                                           }}
                                         >
                                           <ArrowLeft className='rotate-180' />
-                                        </Button>
+                                        </Button></ClickTooltip>
                                       </div>
                                     )}
                                     <div className='relative h-[400px] w-full min-w-0 pt-2'>
@@ -1552,14 +1537,13 @@ export default function SimulationsPage() {
                   <span className='text-xs font-extrabold tracking-[1.4px] text-[#38d6c7]'>STRATEGY</span>
                   <div className='mt-1 flex items-center gap-1.5'>
                     <strong className='text-sm'>{draftStrategy?.[1]}</strong>
-                    <button
-                      type='button'
-                      className='text-[#7f91a5] transition-colors hover:text-[#38d6c7] focus:outline-none focus:ring-1 focus:ring-[#38d6c7]'
-                      title={`${draftStrategy?.[2]} The simulation tests every short-term and long-term period combination. Smaller periods are more responsive; larger periods provide a steadier trend reference.`}
+                    <ClickTooltip
                       aria-label={`About ${draftStrategy?.[1]}`}
+                      content={`${draftStrategy?.[2]} The simulation tests every short-term and long-term period combination. Smaller periods are more responsive; larger periods provide a steadier trend reference.`}
+                      triggerClassName='text-[#7f91a5] transition-colors hover:text-[#38d6c7]'
                     >
                       <Info className='size-3.5' />
-                    </button>
+                    </ClickTooltip>
                   </div>
                 </div>
                 {dateRangeWarning && (

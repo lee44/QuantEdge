@@ -6,6 +6,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ExternalLink, LoaderCircle, RefreshCw, Star, Trash2 } from 'lucide-react'
 import { AppShell } from '@/components/app-shell'
 import { Button } from '@/components/ui/button'
+import { ClickTooltip } from '@/components/ui/click-tooltip'
 import { Card, CardContent } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { PageHeader, PageLayout } from '@/components/page-layout'
@@ -57,8 +58,8 @@ function WatchlistQuote({ symbol }: { symbol: string }) {
       {volume !== undefined && <span className='flex flex-col'><span className='text-[10px] uppercase text-[#7f91a5]'>Volume</span><span className='text-xs text-[#a8b7c5]'>{volume.toLocaleString('en-US')}</span></span>}
     </div>
     <div className='flex shrink-0 items-center gap-3'>
-      {dayRange !== undefined && <div className='flex flex-col items-center gap-0.5 text-[11px] text-[#7f91a5]' title='Today high-low range'><span>Daily</span><div className='flex items-center gap-2'><span>{low!.toFixed(2)}</span><div className='relative h-1.5 w-16 rounded-full bg-[#263747]'><span className='absolute inset-0 rounded-full bg-gradient-to-r from-[#fb7185] to-[#4ade80]' /><span className='absolute top-1/2 size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border border-white bg-[#080d14]' style={{ left: `${dayRange}%` }} /></div><span>{high!.toFixed(2)}</span></div></div>}
-      {range !== undefined && <div className='flex flex-col items-center gap-0.5 text-[11px] text-[#7f91a5]' title='52-week high-low range'><span>52 week</span><div className='flex items-center gap-2'><span>{yearLow!.toFixed(2)}</span><div className='relative h-1.5 w-20 rounded-full bg-[#263747]'><span className='absolute inset-0 rounded-full bg-gradient-to-r from-[#fb7185] via-[#fbbf24] to-[#4ade80]' /><span className='absolute top-1/2 size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border border-white bg-[#080d14]' style={{ left: `${range}%` }} /></div><span>{yearHigh!.toFixed(2)}</span></div></div>}
+      {dayRange !== undefined && <ClickTooltip asChild aria-label='Today high-low range' content='Today high-low range'><div className='flex flex-col items-center gap-0.5 text-[11px] text-[#7f91a5]'><span>Daily</span><div className='flex items-center gap-2'><span>{low!.toFixed(2)}</span><div className='relative h-1.5 w-16 rounded-full bg-[#263747]'><span className='absolute inset-0 rounded-full bg-gradient-to-r from-[#fb7185] to-[#4ade80]' /><span className='absolute top-1/2 size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border border-white bg-[#080d14]' style={{ left: `${dayRange}%` }} /></div><span>{high!.toFixed(2)}</span></div></div></ClickTooltip>}
+      {range !== undefined && <ClickTooltip asChild aria-label='52-week high-low range' content='52-week high-low range'><div className='flex flex-col items-center gap-0.5 text-[11px] text-[#7f91a5]'><span>52 week</span><div className='flex items-center gap-2'><span>{yearLow!.toFixed(2)}</span><div className='relative h-1.5 w-20 rounded-full bg-[#263747]'><span className='absolute inset-0 rounded-full bg-gradient-to-r from-[#fb7185] via-[#fbbf24] to-[#4ade80]' /><span className='absolute top-1/2 size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border border-white bg-[#080d14]' style={{ left: `${range}%` }} /></div><span>{yearHigh!.toFixed(2)}</span></div></div></ClickTooltip>}
     </div>
   </div>
 }
@@ -104,7 +105,7 @@ export default function WatchlistPage() {
     {watchlist.isPending ? <PageSkeleton variant='table' /> : <PageLayout>
       <PageHeader eyebrow='MARKET MONITORING' title='Watchlist' description='Keep the symbols you are tracking close at hand.' actions={<div className='relative w-full max-w-sm'>
         <form className='flex gap-2' onSubmit={(event) => { event.preventDefault(); submit() }}>
-          <Button type='button' size='icon' variant='outline' className='h-10 w-10 shrink-0' aria-label='Refresh watchlist prices' title='Refresh prices' onClick={() => void queryClient.invalidateQueries({ queryKey: ['alpaca-market'] })}><RefreshCw className='size-4' /></Button>
+          <ClickTooltip asChild aria-label='Refresh watchlist prices' content='Refresh prices'><Button type='button' size='icon' variant='outline' className='h-10 w-10 shrink-0' aria-label='Refresh watchlist prices' onClick={() => void queryClient.invalidateQueries({ queryKey: ['alpaca-market'] })}><RefreshCw className='size-4' /></Button></ClickTooltip>
           <div className='relative min-w-0 flex-1'>
             <Input aria-label='Ticker symbol' placeholder='Add a ticker, e.g. AAPL' value={symbol} onChange={(event) => setSymbol(event.target.value.toUpperCase())} maxLength={20} />
             {symbol.trim() && suggestions.data?.assets.length ? <div className='absolute left-0 top-11 z-20 w-full overflow-hidden rounded-md border border-[#1d2a38] bg-[#0a1119] p-1 shadow-xl'>
