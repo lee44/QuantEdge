@@ -2,6 +2,7 @@
 
 from asyncio import to_thread
 from pathlib import Path
+from errno import errorcode
 from typing import Literal, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -72,11 +73,13 @@ async def download_market_data_archive(request: Request, response: Response, use
     if not configured_path:
         raise HTTPException(status_code=503, detail="Configure HUGGINGFACE_MARKET_DATA_PATH before downloading the archive")
     destination = Path(configured_path)
+    operation = "prepare destination directory"
     try:
         from huggingface_hub import hf_hub_download
 
         await to_thread(destination.parent.mkdir, parents=True, exist_ok=True)
 
+        operation = "download or write archive"
         await to_thread(
             hf_hub_download,
             repo_id="CryptoSpartan/stocks_bars_1m",
@@ -88,8 +91,20 @@ async def download_market_data_archive(request: Request, response: Response, use
         # Keep the specific Hub or filesystem failure visible to the operator;
         # the exception string contains no user credential material.
         reason = str(exc).strip() or type(exc).__name__
-        if isinstance(exc, PermissionError):
-            reason = f"{reason}. Make the mounted market-data directory writable by the backend user (UID 999), or set HUGGINGFACE_MARKET_DATA_PATH to a writable mounted path."
+        filesystem_error = exc
+        while filesystem_error.__cause__ is not None:
+            filesystem_error = filesystem_error.__cause__
+        if isinstance(filesystem_error, OSError):
+            error_name = errorcode.get(filesystem_error.errno or 0, "OS_ERROR")
+            error_path = filesystem_error.filename or str(destination)
+            reason = (
+                f"{operation} failed at '{error_path}': {error_name} "
+                f"(errno {filesystem_error.errno}): {filesystem_error.strerror or reason}"
+            )
+            if isinstance(filesystem_error, PermissionError):
+                reason += ". Check write and execute access for the backend user on this path and its parent directories."
+        else:
+            reason = f"{operation} failed: {type(exc).__name__}: {reason}"
         raise HTTPException(status_code=502, detail=f"Market data download failed: {reason}") from exc
     if not destination.is_file():
         raise HTTPException(status_code=502, detail="Dataset download completed without the configured parquet file")
