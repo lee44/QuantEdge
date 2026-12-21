@@ -104,6 +104,23 @@ def test_research_provider_setting_round_trips_and_rejects_unknown_choice(creden
     assert client.get("/api/v1/credentials").json()["research_provider_value"] == "lm_studio"
 
 
+def test_ollama_lan_url_round_trips_and_rejects_public_hosts(credential_client) -> None:  # type: ignore[no-untyped-def]
+    """Save a reachable LAN URL and keep research away from public endpoints.
+
+    Args:
+        credential_client: Isolated authenticated API fixture.
+    """
+    client, _database = credential_client
+    saved = client.put("/api/v1/credentials/local_llm_host", json={"value": "http://192.168.1.111:11434"})
+    assert saved.status_code == 200
+    status = client.get("/api/v1/credentials").json()
+    assert status["local_llm_host"] is True
+    assert status["local_llm_host_value"] == "http://192.168.1.111:11434/v1"
+    rejected = client.put("/api/v1/credentials/local_llm_host", json={"value": "http://8.8.8.8:11434"})
+    assert rejected.status_code == 422
+    assert client.get("/api/v1/credentials").json()["local_llm_host_value"] == "http://192.168.1.111:11434/v1"
+
+
 def test_missing_encryption_key_fails_closed(credential_client) -> None:  # type: ignore[no-untyped-def]
     """Unavailable encryption leaves saved values untouched and unreadable.
 

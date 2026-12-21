@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from ipaddress import ip_address
+from ipaddress import ip_address, ip_network
 from urllib.parse import urlsplit
 
 from cryptography.fernet import Fernet, InvalidToken
@@ -23,7 +23,7 @@ CREDENTIAL_NAMES = frozenset({
 
 
 def validate_local_llm_host(value: str) -> str:
-    """Accept only a local OpenAI-compatible model endpoint.
+    """Accept a loopback or private-LAN OpenAI-compatible model endpoint.
 
     Args:
         value: User-saved model base URL.
@@ -32,7 +32,7 @@ def validate_local_llm_host(value: str) -> str:
         Validated URL without a trailing slash.
 
     Raises:
-        ValueError: The URL could reach an untrusted destination or path.
+        ValueError: The URL has an unsupported host or path.
     """
     try:
         parsed = urlsplit(value.strip())
@@ -43,14 +43,18 @@ def validate_local_llm_host(value: str) -> str:
     if parsed.scheme != "http" or not hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:
         raise ValueError("Local model endpoint must be a local HTTP URL")
     if parsed.path.rstrip("/") not in {"", "/v1"} or port == 0:
-        raise ValueError("Local model endpoint must end at /v1")
+        raise ValueError("Local model endpoint must be the server root or end at /v1")
     if hostname not in {"localhost", "host.docker.internal"}:
         try:
-            if not ip_address(hostname).is_loopback:
-                raise ValueError("Local model endpoint must use a loopback host")
+            address = ip_address(hostname)
         except ValueError as exc:
-            raise ValueError("Local model endpoint must use a loopback host") from exc
-    return value.strip().rstrip("/")
+            raise ValueError("Local model endpoint must use a loopback or private LAN address") from exc
+        networks = (ip_network("127.0.0.0/8"), ip_network("10.0.0.0/8"),
+                    ip_network("172.16.0.0/12"), ip_network("192.168.0.0/16"),
+                    ip_network("::1/128"), ip_network("fc00::/7"))
+        if not any(address in network for network in networks):
+            raise ValueError("Local model endpoint must use a loopback or private LAN address")
+    return value.strip().rstrip("/") + ("/v1" if parsed.path.rstrip("/") == "" else "")
 
 
 class CredentialUnavailable(Exception):

@@ -17,6 +17,10 @@ class EnvironmentSelection(BaseModel):
     environment: Literal["SIMULATION", "PAPER", "LIVE"]
 
 
+class LiveTradingToggle(BaseModel):
+    enabled: bool
+
+
 @router.get("")
 async def environment_status(request: Request, response: Response,
                              user: AuthenticatedUser = Depends(current_user)) -> dict[str, object]:
@@ -53,5 +57,28 @@ async def select_environment(payload: EnvironmentSelection, request: Request,
     response.headers["Cache-Control"] = "no-store"
     try:
         return await to_thread(cast(TradingEnvironmentService, request.app.state.trading_environments).select, user.id, payload.environment)
+    except EnvironmentUnavailable as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+
+
+@router.put("/live-trading")
+async def set_live_trading(payload: LiveTradingToggle, request: Request, response: Response,
+                           user: AuthenticatedUser = Depends(require_roles("ADMIN", "TRADER")),
+                           _csrf: None = Depends(csrf_protected)) -> dict[str, object]:
+    """Toggle this user's live order submission gate.
+
+    Args:
+        payload: Requested live order state.
+        request: Request carrying the environment service.
+        response: Response used to prevent caching.
+        user: Authenticated account owner.
+        _csrf: CSRF validation dependency.
+
+    Returns:
+        Refreshed environment status.
+    """
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        return await to_thread(cast(TradingEnvironmentService, request.app.state.trading_environments).set_live_orders_enabled, user.id, payload.enabled)
     except EnvironmentUnavailable as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc

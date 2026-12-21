@@ -21,6 +21,8 @@ from app.backtesting.sweep import (
 )
 from app.backtesting.metrics import calculate_metrics
 from app.models import SimulationExperimentRecord, SimulationReviewRecord
+from app.domain import Bar
+from app.services.alpaca_market import _get as alpaca_data_get
 from app.services.auth import AuthenticatedUser
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
@@ -60,6 +62,7 @@ class SimulationRequest(BaseModel):
     optimization_objective: str = Field(default="sharpe_ratio", pattern="^(sharpe_ratio|total_return|profit_factor)$")
     optimization_min_trades: int = Field(default=1, ge=0, le=100000)
     optimization_max_drawdown: Decimal | None = Field(default=None, le=0)
+    data_source: str = Field(default="parquet", pattern="^(parquet|alpaca)$")
 
     @property
     def date_range(self) -> tuple[datetime | None, datetime | None]:
@@ -269,9 +272,50 @@ def _optimization_values(payload: SimulationRequest) -> dict[str, object]:
     return values
 
 
+def _load_alpaca_series(symbols: list[str], start: datetime | None, end: datetime | None, timeframe: str, api_key: str, secret_key: str) -> dict[str, tuple[Bar, ...]]:
+    """Fetch bounded historical bars from Alpaca and normalize them for backtests.
+
+    Args:
+        symbols: Requested equity symbols.
+        start: Inclusive UTC start time.
+        end: Exclusive UTC end time.
+        timeframe: Requested intraday or daily bars.
+        api_key: Server-side Alpaca market-data key.
+        secret_key: Server-side Alpaca market-data secret.
+
+    Returns:
+        Chronological Alpaca bars keyed by uppercase symbol.
+    """
+    if not start or not end:
+        raise ValueError("Start and end dates are required when using Alpaca historical data")
+    from urllib.parse import urlencode
+    result: dict[str, tuple[Bar, ...]] = {}
+    for symbol in dict.fromkeys(item.upper().strip() for item in symbols):
+        query: dict[str, str] = {"timeframe": "1Min" if timeframe == "intraday" else "1Day", "start": start.isoformat(), "end": end.isoformat(), "feed": "iex", "limit": "10000"}
+        rows: list[dict[str, object]] = []
+        token = ""
+        while True:
+            if token:
+                query["page_token"] = token
+            data = alpaca_data_get(f"/v2/stocks/{symbol}/bars?{urlencode(query)}", api_key, secret_key)
+            bars = data.get("bars")
+            if not isinstance(bars, list):
+                raise ValueError(f"Alpaca returned invalid historical bars for {symbol}")
+            rows.extend(row for row in bars if isinstance(row, dict))
+            token = str(data.get("next_page_token") or "")
+            if not token:
+                break
+        normalized = tuple(Bar(symbol, datetime.fromisoformat(str(row["t"]).replace("Z", "+00:00")).astimezone(UTC), Decimal(str(row["o"])), Decimal(str(row["h"])), Decimal(str(row["l"])), Decimal(str(row["c"])), int(row["v"]), "ALPACA_HISTORICAL") for row in rows)
+        if not normalized:
+            raise ValueError(f"Alpaca returned no historical bars for {symbol} in the selected date range")
+        result[symbol] = normalized
+    return result
+
+
 def _execute_simulation(
     payload: SimulationRequest,
     dataset_path: str,
+    alpaca_credentials: tuple[str, str] | None = None,
 ) -> tuple[dict[str, object], list[dict[str, object]], tuple[EmaParameters, ...] | tuple[RuleParameters, ...]]:
     """Execute a simulation request without HTTP or persistence concerns.
 
@@ -292,8 +336,17 @@ def _execute_simulation(
     validation_values = payload.validation
     test_fraction = Decimal(str(validation_values.get("test_fraction", payload.test_fraction)))
     validation_method = str(validation_values.get("method", payload.validation_mode))
-    benchmark_series = load_parquet_series(dataset_path, [payload.benchmark_symbol], start=start, end=end, timeframe=payload.timeframe) if payload.benchmark_symbol else {}
-    series = load_parquet_series(dataset_path, payload.symbols, start=start, end=end, timeframe=payload.timeframe)
+    if payload.data_source == "alpaca":
+        if alpaca_credentials is None:
+            raise ValueError("Save Alpaca market-data credentials in Settings to use Alpaca historical data")
+        api_key, secret_key = alpaca_credentials
+        symbols = list(dict.fromkeys([*payload.symbols, *([payload.benchmark_symbol] if payload.benchmark_symbol else [])]))
+        series = _load_alpaca_series(symbols, start, end, payload.timeframe, api_key, secret_key)
+        benchmark_series = {payload.benchmark_symbol.upper(): series[payload.benchmark_symbol.upper()]} if payload.benchmark_symbol else {}
+        series = {symbol.upper(): series[symbol.upper()] for symbol in payload.symbols}
+    else:
+        benchmark_series = load_parquet_series(dataset_path, [payload.benchmark_symbol], start=start, end=end, timeframe=payload.timeframe) if payload.benchmark_symbol else {}
+        series = load_parquet_series(dataset_path, payload.symbols, start=start, end=end, timeframe=payload.timeframe)
     request_values = _optimization_values(payload) if payload.optimize else _rule_request_values(payload)
     if payload.strategy_id == "ema-trend":
         fast_periods = request_values.get("fast_periods", payload.fast_periods)
@@ -378,7 +431,7 @@ def _ranking_score(metrics: object, payload: SimulationRequest) -> Decimal:
     return Decimal(str(getattr(metrics, payload.optimization_objective)))
 
 
-def _run_simulation_job(session_factory: object, record_id: str, payload_json: dict[str, object], dataset_path: str) -> None:
+def _run_simulation_job(session_factory: object, record_id: str, payload_json: dict[str, object], dataset_path: str, credentials: object, user_id: str) -> None:
     """Run a queued simulation and persist lifecycle state and results.
 
     Args:
@@ -386,6 +439,8 @@ def _run_simulation_job(session_factory: object, record_id: str, payload_json: d
         record_id: Simulation record being executed.
         payload_json: JSON-compatible request payload.
         dataset_path: Historical parquet archive path.
+        credentials: User-scoped credential service.
+        user_id: Owner of the simulation request.
     """
     now = datetime.now(UTC)
     with session_factory.begin() as session:  # type: ignore[union-attr]
@@ -395,7 +450,17 @@ def _run_simulation_job(session_factory: object, record_id: str, payload_json: d
         record.status, record.progress, record.started_at = "RUNNING", 5, now
     try:
         payload = SimulationRequest.model_validate(payload_json)
-        payload_data, result_json, parameters = _execute_simulation(payload, dataset_path)
+        alpaca_pair = None
+        if payload.data_source == "alpaca":
+            source = credentials.get(user_id, "alpaca_market_data_source") or "paper"  # type: ignore[attr-defined]
+            preferred = "alpaca_live" if source == "live" else "alpaca_paper"
+            fallback = "alpaca_paper" if preferred == "alpaca_live" else "alpaca_live"
+            key = credentials.get(user_id, f"{preferred}_api_key") or credentials.get(user_id, f"{fallback}_api_key") or credentials.get(user_id, "alpaca_api_key")  # type: ignore[attr-defined]
+            secret = credentials.get(user_id, f"{preferred}_secret_key") or credentials.get(user_id, f"{fallback}_secret_key") or credentials.get(user_id, "alpaca_secret_key")  # type: ignore[attr-defined]
+            if not key or not secret:
+                raise ValueError("Save an Alpaca market-data key and secret in Settings before running this simulation")
+            alpaca_pair = (key, secret)
+        payload_data, result_json, parameters = _execute_simulation(payload, dataset_path, alpaca_pair)
         with session_factory.begin() as session:  # type: ignore[union-attr]
             record = session.get(SimulationExperimentRecord, record_id)
             if record is not None:
@@ -513,21 +578,31 @@ async def run_simulation(payload: SimulationRequest, request: Request, backgroun
     """
     _validate_strategy(payload)
     settings = request.app.state.settings
-    if not settings.huggingface_market_data_path:
-        raise HTTPException(status_code=503, detail="Configure HUGGINGFACE_MARKET_DATA_PATH first")
+    from pathlib import Path
+    credentials = request.app.state.credentials
+    if payload.data_source == "parquet" and (not settings.huggingface_market_data_path or not Path(settings.huggingface_market_data_path).is_file()):
+        raise HTTPException(status_code=503, detail="Configure HUGGINGFACE_MARKET_DATA_PATH and ensure the parquet archive is mounted")
+    if payload.data_source == "alpaca":
+        source = credentials.get(user.id, "alpaca_market_data_source") or "paper"
+        preferred = "alpaca_live" if source == "live" else "alpaca_paper"
+        fallback = "alpaca_paper" if preferred == "alpaca_live" else "alpaca_live"
+        key = credentials.get(user.id, f"{preferred}_api_key") or credentials.get(user.id, f"{fallback}_api_key") or credentials.get(user.id, "alpaca_api_key")
+        secret = credentials.get(user.id, f"{preferred}_secret_key") or credentials.get(user.id, f"{fallback}_secret_key") or credentials.get(user.id, "alpaca_secret_key")
+        if not (key and secret):
+            raise HTTPException(status_code=503, detail="Save Alpaca credentials in Settings to use historical market data")
     simulation_name = payload.name.strip() if payload.name and payload.name.strip() else f"{payload.strategy_id} study {secrets.token_hex(3).upper()}"
     payload_json = payload.model_dump(mode="json")
     with request.app.state.session_factory.begin() as session:
         record = SimulationExperimentRecord(
             user_id=user.id, name=simulation_name, strategy_id=payload.strategy_id,
             symbols_json=json.dumps({"symbols": [symbol.upper() for symbol in payload.symbols], "request": payload_json}),
-            parameters_json="[]", results_json="[]", dataset_path=str(settings.huggingface_market_data_path),
+            parameters_json="[]", results_json="[]", dataset_path=str(settings.huggingface_market_data_path or "ALPACA_IEX"),
             request_json=json.dumps(payload_json), status="QUEUED", progress=0,
         )
         session.add(record)
         session.flush()
         experiment_id = record.id
-    background_tasks.add_task(_run_simulation_job, request.app.state.session_factory, experiment_id, payload_json, str(settings.huggingface_market_data_path))
+    background_tasks.add_task(_run_simulation_job, request.app.state.session_factory, experiment_id, payload_json, str(settings.huggingface_market_data_path or "ALPACA_IEX"), credentials, user.id)
     return {"job_id": experiment_id, "simulation_id": experiment_id, "name": simulation_name, "strategy_id": payload.strategy_id, "status": "QUEUED", "progress": {"percent": 0, "stage": "Queued"}}
 
 

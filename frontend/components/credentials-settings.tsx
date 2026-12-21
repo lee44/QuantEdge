@@ -32,7 +32,7 @@ type CredentialFieldProps = {
   initialValue?: string
 }
 
-/** Edit one credential without displaying or caching its saved value.
+/** Edit one credential or non-secret research setting.
  *
  * Args:
  *   name: Server credential identifier.
@@ -40,6 +40,9 @@ type CredentialFieldProps = {
  *   help: Description of the integration using this secret.
  *   configured: Whether this user has saved the secret.
  *   userId: Signed-in user ID used to scope status cache entries.
+ *   inputType: Text for non-secret settings or password for secrets.
+ *   placeholder: Example shown before a value is entered.
+ *   initialValue: Saved non-secret setting shown for editing.
  *
  * Returns:
  *   A credential editor row.
@@ -107,7 +110,7 @@ function CredentialField({ name, label, help, configured, userId, inputType = 'p
       <Button type='submit' disabled={busy || !value.trim()}>{busy ? 'Saving…' : configured ? 'Replace' : 'Save'}</Button>
       {configured && <Button type='button' variant='outline' disabled={busy} onClick={() => void remove()}>Remove</Button>}
     </form>
-    <p id={`credential-${name}-hint`} className='sr-only'>Saved values are never displayed here.</p>
+    <p id={`credential-${name}-hint`} className='sr-only'>{inputType === 'password' ? 'Saved secrets are never displayed here.' : 'Saved setting can be edited here.'}</p>
     {message && <p className='mt-2 text-xs text-[#d7e2ec]' role='status'>{message}</p>}
   </div>
 }
@@ -134,6 +137,8 @@ export function CredentialsSettings({ userId }: { userId: string }) {
   })
   const [providerError, setProviderError] = useState('')
   const [providerBusy, setProviderBusy] = useState(false)
+  const [marketDataDownloadBusy, setMarketDataDownloadBusy] = useState(false)
+  const [marketDataDownloadError, setMarketDataDownloadError] = useState('')
 
   useEffect(() => {
     if (!status.data || typeof window === 'undefined') return
@@ -179,6 +184,24 @@ export function CredentialsSettings({ userId }: { userId: string }) {
     await client.invalidateQueries({ queryKey: ['credentials', userId] })
   }
 
+  /** Download the public parquet archive into the backend's configured data directory.
+   *
+   * Returns:
+   *   Nothing; credential status is refreshed after a successful download.
+   */
+  async function downloadMarketDataArchive(): Promise<void> {
+    setMarketDataDownloadBusy(true)
+    setMarketDataDownloadError('')
+    try {
+      await api.downloadMarketDataArchive()
+      await client.invalidateQueries({ queryKey: ['credentials', userId] })
+    } catch (error) {
+      setMarketDataDownloadError(error instanceof Error ? error.message : 'Unable to download market data.')
+    } finally {
+      setMarketDataDownloadBusy(false)
+    }
+  }
+
   return <Card className='mt-[13px]'>
     <CardHeader><div><CardTitle>Integration credentials</CardTitle><CardDescription className='mt-1'>These keys belong to your account. Saved values are never shown again.</CardDescription></div></CardHeader>
     <CardContent>
@@ -190,6 +213,14 @@ export function CredentialsSettings({ userId }: { userId: string }) {
           <p className='mt-1 text-xs text-[#8fa2b5]'>{group.description}</p>
         </div>
         {group.title === 'Market data' && <div className='mt-4 max-w-xs'>
+          <div className='mb-4 rounded-md border border-[#26384a] bg-[#0b131d] p-3'>
+            <p className='text-sm font-medium'>Historical price data</p>
+            <p className='mt-1 text-xs text-[#8fa2b5]'>{status.data.market_data_archive_available ? 'Historical stock prices are ready for simulations without using Alpaca.' : 'Download historical stock prices to run simulations without relying on Alpaca data access. The file is saved by the backend.'}</p>
+            <Button className='mt-3' type='button' disabled={marketDataDownloadBusy} onClick={() => void downloadMarketDataArchive()}>
+              {marketDataDownloadBusy ? 'Downloading historical prices…' : status.data.market_data_archive_available ? 'Download historical prices again' : 'Download historical prices'}
+            </Button>
+            {marketDataDownloadError && <p className='mt-2 text-xs text-[#fecdd3]' role='alert'>{marketDataDownloadError}</p>}
+          </div>
           <label className='mb-2 block text-sm font-medium' htmlFor='market-data-source'>Use credentials from</label>
           <Select value={marketDataSource} onValueChange={(value: 'paper' | 'live') => void changeMarketDataSource(value)}>
             <SelectTrigger id='market-data-source'><SelectValue /></SelectTrigger>
@@ -229,7 +260,18 @@ export function CredentialsSettings({ userId }: { userId: string }) {
               userId={userId}
             />}
             {researchProvider !== 'openai' && <>
-              <p className='mb-3 text-xs text-[#7f91a5]'>The local server address is configured on the backend.</p>
+              {researchProvider === 'ollama' && <CredentialField
+                key={`ollama-url-${status.data.local_llm_host_value ?? ''}`}
+                name='local_llm_host'
+                label='Ollama URL'
+                help='Address reachable from the QuantEdge backend container. For Ollama on your LAN, enter http://192.168.1.111:11434. The backend uses its /v1 API.'
+                configured={status.data.local_llm_host}
+                userId={userId}
+                inputType='text'
+                placeholder='http://192.168.1.111:11434'
+                initialValue={status.data.local_llm_host_value ?? ''}
+              />}
+              {researchProvider === 'lm_studio' && <p className='mb-3 text-xs text-[#7f91a5]'>The LM Studio server address is configured on the backend.</p>}
               <CredentialField
                 key={researchProvider}
                 name={researchProvider === 'ollama' ? 'ollama_model' : 'lm_studio_model'}

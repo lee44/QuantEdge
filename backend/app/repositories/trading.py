@@ -238,15 +238,25 @@ class TradingRepository:
             return total, releasing
 
     def update_bot_heartbeat(self, bot_id: str, state: str, error: str | None = None) -> None:
+        """Update worker status and append every worker action to bot history.
+
+        Args:
+            bot_id: Bot identifier.
+            state: Action or state reached by the worker.
+            error: Optional safe error detail associated with the action.
+
+        Returns:
+            None.
+        """
         with self.factory.begin() as session:
             record = session.get(BotRecord, bot_id)
             if record is not None:
-                changed = record.last_state != state or record.last_error != error
                 record.last_state = state
                 record.last_error = error
                 record.last_heartbeat_at = utcnow()
-                if changed:
-                    session.add(BotActivityRecord(bot_id=bot_id, event_type=state, detail=error))
+                # Repeated states are meaningful: each row represents one worker
+                # evaluation, including actions that produce no order.
+                session.add(BotActivityRecord(bot_id=bot_id, event_type=state[:40], detail=error[:1000] if error else None))
 
     def record_bot_activity(self, bot_id: str, event_type: str, detail: str | None = None) -> None:
         """Append one activity event for a bot in this environment.

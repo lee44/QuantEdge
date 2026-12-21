@@ -64,6 +64,43 @@ class TradingEnvironmentService:
             selected = session.scalar(select(UserRecord.selected_environment).where(UserRecord.id == user_id))
         return cast(TradingEnvironment, selected) if selected in {"SIMULATION", "PAPER", "LIVE"} else "SIMULATION"
 
+    def live_orders_enabled(self, user_id: str) -> bool:
+        """Read whether this user has explicitly enabled live order submission.
+
+        Args:
+            user_id: Authenticated user identifier.
+
+        Returns:
+            Whether live order submission is enabled for this user.
+        """
+        with self.factory() as session:
+            enabled = session.scalar(select(UserRecord.live_orders_enabled).where(UserRecord.id == user_id))
+        return bool(enabled)
+
+    def set_live_orders_enabled(self, user_id: str, enabled: bool) -> dict[str, object]:
+        """Set the user's live order gate after verifying their live account.
+
+        Args:
+            user_id: Authenticated user identifier.
+            enabled: Whether to permit live order submissions.
+
+        Returns:
+            Refreshed environment status.
+
+        Raises:
+            EnvironmentUnavailable: Live access is not enabled or verified.
+        """
+        if enabled:
+            if not self.live_enabled:
+                raise EnvironmentUnavailable("Live trading is disabled by backend configuration", 403)
+            self._verify_broker(user_id, "LIVE")
+        with self.factory.begin() as session:
+            user = session.get(UserRecord, user_id)
+            if user is None:
+                raise EnvironmentUnavailable("User is unavailable", 401)
+            user.live_orders_enabled = enabled
+        return self.status(user_id)
+
     def _broker(self, user_id: str, environment: TradingEnvironment) -> AlpacaBrokerAdapter:
         """Create the selected user's broker with environment-specific credentials.
 
@@ -126,13 +163,14 @@ class TradingEnvironmentService:
         paper_configured = flags["alpaca_paper_api_key"] and flags["alpaca_paper_secret_key"]
         live_configured = flags["alpaca_live_api_key"] and flags["alpaca_live_secret_key"]
         paper_available = False
+        paper_reason: str | None = None
         live_available = False
         if paper_configured:
             try:
                 self._verify_broker(user_id, "PAPER")
                 paper_available = True
-            except EnvironmentUnavailable:
-                pass
+            except EnvironmentUnavailable as exc:
+                paper_reason = exc.detail
         if live_configured and self.live_enabled:
             try:
                 self._verify_broker(user_id, "LIVE")
@@ -149,7 +187,9 @@ class TradingEnvironmentService:
             "paper_configured": paper_configured,
             "live_configured": live_configured,
             "live_enabled": self.live_enabled,
+            "live_orders_enabled": self.live_orders_enabled(user_id),
             "paper_available": paper_available,
+            "paper_reason": paper_reason,
             "live_available": live_available,
             "reason": ("The selected broker is unavailable; orders are blocked until access is restored or you switch to Simulation."
                        if not selected_available else
@@ -257,5 +297,5 @@ class TradingEnvironmentService:
         return TradingService(
             market_data, broker, risk, TradingRepository(self.factory, environment), publish,
             environment=environment,
-            selection_guard=(lambda owner, mode: self.selected(owner) == mode) if not for_reconciliation else None,
+            selection_guard=(lambda owner, mode: self.selected(owner) == mode and (mode != "LIVE" or self.live_orders_enabled(owner))) if not for_reconciliation else None,
         )

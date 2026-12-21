@@ -133,6 +133,9 @@ def test_environment_defaults_to_simulation_and_requires_authentication(environm
     assert status.json()["paper_configured"] is False
     assert status.json()["live_configured"] is False
     assert status.json()["live_enabled"] is False
+    assert status.json()["live_orders_enabled"] is False
+    blocked = environment_client.put("/api/v1/trading/environment/live-trading", json={"enabled": True})
+    assert blocked.status_code == 403
     with TestClient(app) as anonymous:
         assert anonymous.get("/api/v1/trading/environment").status_code == 401
 
@@ -166,6 +169,49 @@ def test_live_mode_is_operator_gated(environment_client: TestClient) -> None:
     denied = environment_client.put("/api/v1/trading/environment", json={"environment": "LIVE"})
     assert denied.status_code == 403
     assert environment_client.get("/api/v1/trading/environment").json()["selected"] == "SIMULATION"
+
+
+def test_paper_status_reports_safe_verification_failure(
+    environment_client: TestClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Expose a safe Paper failure without including broker exception details.
+
+    Args:
+        environment_client: Isolated authenticated API client.
+        monkeypatch: Replaces external broker access.
+    """
+    client = environment_client
+    assert client.put("/api/v1/credentials/alpaca_paper_api_key", json={"value": "paper-id"}).status_code == 200
+    assert client.put("/api/v1/credentials/alpaca_paper_secret_key", json={"value": "paper-secret"}).status_code == 200
+
+    def unavailable_broker(user_id: str, environment: str) -> DeterministicAccountBroker:
+        """Simulate an Alpaca connection failure without leaking its details.
+
+        Args:
+            user_id: Authenticated user identifier.
+            environment: Requested connected environment.
+
+        Returns:
+            Broker whose account lookup fails.
+        """
+        broker = DeterministicAccountBroker("paper-account", environment)
+        def fail_account_id() -> str:
+            """Simulate a provider failure.
+
+            Returns:
+                No identifier; this function always raises.
+            """
+            raise RuntimeError("private provider detail")
+        broker.account_id = fail_account_id  # type: ignore[method-assign]
+        return broker
+
+    monkeypatch.setattr(app.app.state.trading_environments, "_broker", unavailable_broker)
+    status = client.get("/api/v1/trading/environment")
+    assert status.status_code == 200
+    assert status.json()["paper_configured"] is True
+    assert status.json()["paper_available"] is False
+    assert status.json()["paper_reason"] == "Unable to verify the broker account"
+    assert "private provider detail" not in str(status.json())
 
 
 def test_broker_key_status_is_user_scoped(environment_client: TestClient) -> None:

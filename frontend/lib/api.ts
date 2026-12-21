@@ -48,9 +48,9 @@ export type Order = {
 export type ConnectedOrder = { id: string; client_order_id: string; symbol: string; side: string; quantity: string; order_type: string; status: string; filled_quantity: string; filled_average_price: string | null; submitted_at: string | null };
 export type User = { id: string; email: string; role: "ADMIN" | "TRADER" | "ANALYST" | "VIEWER"; is_active: boolean };
 export type CredentialName = 'alpaca_api_key' | 'alpaca_secret_key' | 'alpaca_paper_api_key' | 'alpaca_paper_secret_key' | 'alpaca_live_api_key' | 'alpaca_live_secret_key' | 'alpaca_market_data_source' | 'openai_api_key' | 'tauric_api_key' | 'local_llm_host' | 'local_llm_model' | 'ollama_model' | 'lm_studio_model' | 'research_provider';
-export type CredentialStatus = Record<CredentialName, boolean> & { local_llm_model_value: string | null; ollama_model_value: string | null; lm_studio_model_value: string | null; research_provider_value: ResearchProvider | null };
+export type CredentialStatus = Record<CredentialName, boolean> & { market_data_archive_available: boolean; local_llm_host_value: string | null; local_llm_model_value: string | null; ollama_model_value: string | null; lm_studio_model_value: string | null; research_provider_value: ResearchProvider | null };
 export type TradingEnvironment = 'SIMULATION' | 'PAPER' | 'LIVE';
-export type TradingEnvironmentStatus = { selected: TradingEnvironment; active: boolean; paper_configured: boolean; live_configured: boolean; live_enabled: boolean; paper_available: boolean; live_available: boolean; reason?: string | null };
+export type TradingEnvironmentStatus = { selected: TradingEnvironment; active: boolean; paper_configured: boolean; live_configured: boolean; live_enabled: boolean; live_orders_enabled: boolean; paper_available: boolean; paper_reason?: string | null; live_available: boolean; reason?: string | null };
 export type ScreenerRow = { symbol: string; last: string; change_percent: string; short_average: string; long_average: string; trend: string; volume: number };
 export type DiscoverPriceRow = { symbol: string; price: number; change_percent: number; volume: number | null; reason: string; as_of: string };
 export type DiscoverNewsRow = { symbol: string; article_count: number; reason: string; as_of: string; articles: Array<{ headline: string; url: string; source: string; published_at: string }> };
@@ -72,6 +72,7 @@ export type SimulationValidation = {
 export type SimulationCosts = { commission: string; slippage_bps: string; assumptions?: string | null };
 export type SimulationRequest = {
   strategy_id: string;
+  data_source?: 'parquet' | 'alpaca';
   timeframe: 'intraday' | 'daily';
   name?: string;
   symbols: string[];
@@ -153,6 +154,7 @@ export const api = {
    *   Secret names mapped to configured flags.
    */
   credentials: () => request<CredentialStatus>("/credentials"),
+  downloadMarketDataArchive: () => request<{ downloaded: boolean }>("/credentials/market-data/download", { method: "POST" }),
   /** Save one user-owned secret without reading it back.
    *
    * Args:
@@ -187,6 +189,7 @@ export const api = {
    *   Server-confirmed selection and availability.
    */
   selectTradingEnvironment: (environment: TradingEnvironment) => request<TradingEnvironmentStatus>("/trading/environment", { method: "PUT", body: JSON.stringify({ environment }) }),
+  setLiveTrading: (enabled: boolean) => request<TradingEnvironmentStatus>("/trading/environment/live-trading", { method: "PUT", body: JSON.stringify({ enabled }) }),
   users: () => request<User[]>("/auth/users"),
   createUser: (payload: { email: string; password: string; role: User["role"] }) => request<User>("/auth/users", { method: "POST", body: JSON.stringify(payload) }),
   updateUser: (id: string, payload: { role?: User["role"]; active?: boolean }) => request<User>(`/auth/users/${id}`, { method: "PATCH", body: JSON.stringify(payload) }),
@@ -230,7 +233,9 @@ export const api = {
   tradingAgentsJobs: (symbol: string, includePosition = false) => request<ResearchJob[]>(`/research/tradingagents?symbol=${encodeURIComponent(symbol)}&include_position=${includePosition}`),
   tradingAgentsJob: (id: string, includePosition = false) => request<ResearchJob>(`/research/tradingagents/${encodeURIComponent(id)}?include_position=${includePosition}`),
   notifications: () => request<Array<{ id: string; type: string; message: string; created_at: string; read: boolean }>>("/notifications"),
-  audit: () => request<Array<{ id: string; event_type: string; resource_id: string | null; detail: string | null; created_at: string }>>("/audit"),
+  markNotificationRead: (id: string) => request<void>(`/notifications/${encodeURIComponent(id)}/read`, { method: "POST" }),
+  markAllNotificationsRead: () => request<{ updated: number }>("/notifications/read-all", { method: "POST" }),
+  audit: (limit = 100) => request<Array<{ id: string; event_type: string; resource_id: string | null; detail: string | null; created_at: string }>>(`/audit?limit=${limit}`),
   performance: () => request<{ starting_equity: string; current_equity: string; return_percent: string }>("/performance"),
   bots: () => request<Bot[]>("/bots"),
   botActivity: (id: string) => request<BotActivity[]>(`/bots/${encodeURIComponent(id)}/activity`),

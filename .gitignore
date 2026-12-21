@@ -18,6 +18,9 @@ dist/
 coverage/
 *.log
 *.db
+*.bak
 *.tsbuildinfo
 .DS_Store
-
+sync_to_unraid.ps1
+Dockerfile.unraid
+market_data/

@@ -114,7 +114,8 @@ def test_local_provider_uses_its_own_saved_model(job_context, provider, model_in
         expected_model: Saved model ID for that provider.
     """
     factory, owner, _other = job_context
-    values = {"ollama_model": "qwen3:8b", "lm_studio_model": "google/gemma-4-e4b"}
+    values = {"ollama_model": "qwen3:8b", "lm_studio_model": "google/gemma-4-e4b",
+              "local_llm_host": "http://192.168.1.111:11434/v1"}
     credentials = SimpleNamespace(get=lambda _user_id, name: values.get(name))
     settings = SimpleNamespace(tradingagents_openai_model="openai/gpt-4.1",
                                tradingagents_ollama_model=None,
@@ -130,7 +131,7 @@ def test_local_provider_uses_its_own_saved_model(job_context, provider, model_in
 
     arguments = tasks.tasks[0].args[2]
     assert arguments[model_index] == expected_model
-    assert arguments[8] == "http://localhost:11434/v1"
+    assert arguments[8] == "http://192.168.1.111:11434/v1"
     assert arguments[10] == "http://localhost:1234/v1"
 
 

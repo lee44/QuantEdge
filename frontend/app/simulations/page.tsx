@@ -27,6 +27,7 @@ import { ClickTooltip } from '@/components/ui/click-tooltip'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { PageHeader, PageLayout, SectionHeading, emptyStateClass, fieldLabelClass } from '@/components/page-layout'
 import { Card, CardContent, CardHeader } from '@/components/ui/card'
 import { api } from '@/lib/api'
@@ -396,6 +397,8 @@ export default function SimulationsPage() {
   const [symbols, setSymbols] = useState('NVDA')
   const [availableSymbols, setAvailableSymbols] = useState<string[]>([])
   const [simulationName, setSimulationName] = useState('')
+  const [dataSource, setDataSource] = useState<'parquet' | 'alpaca'>('parquet')
+  const [marketDataArchiveAvailable, setMarketDataArchiveAvailable] = useState<boolean | null>(null)
   const [startDate, setStartDate] = useState('2026-06-08')
   const [endDate, setEndDate] = useState('2026-07-07')
   const [initialCash, setInitialCash] = useState('100000')
@@ -434,6 +437,12 @@ export default function SimulationsPage() {
   const [historyError, setHistoryError] = useState('')
   const [pollingJobId, setPollingJobId] = useState<string | null>(null)
   const [currentTime, setCurrentTime] = useState(() => Date.now())
+
+  useEffect(() => {
+    api.credentials()
+      .then((status) => setMarketDataArchiveAvailable(status.market_data_archive_available))
+      .catch(() => setMarketDataArchiveAvailable(null))
+  }, [])
 
   useEffect(() => {
     if (!simulation?.id) return
@@ -719,6 +728,7 @@ export default function SimulationsPage() {
     try {
       const result = await api.runSimulation({
         strategy_id: requestStrategy[0],
+        data_source: dataSource,
         timeframe,
         ...(simulationName.trim() ? { name: simulationName.trim() } : {}),
         symbols: requestSymbols,
@@ -1566,6 +1576,24 @@ export default function SimulationsPage() {
                       ? 'Aggregates the source data into one OHLCV bar per trading day; periods count days.'
                       : 'Uses the source bars as provided; periods count bars.'}
                   </span>
+                </label>
+                <label className={fieldLabelClass}>
+                  <InputLabel label='Historical data source' description='Choose the mounted parquet archive or fetch historical IEX bars from Alpaca using your saved market-data credentials.' />
+                  <Select value={dataSource} onValueChange={(value) => setDataSource(value as 'parquet' | 'alpaca')}>
+                    <SelectTrigger className='mt-2 w-full' aria-label='Historical data source'>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent position='popper' side='bottom' align='start' sideOffset={4} className='w-[var(--radix-select-trigger-width)]'>
+                      <SelectItem value='parquet'>Downloaded parquet file</SelectItem>
+                      <SelectItem value='alpaca'>Alpaca historical API</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <span className='mt-1 block text-xs font-normal text-[#7f91a5]'>{dataSource === 'parquet' ? 'Requires the parquet archive to be downloaded and mounted into the backend container.' : 'Requires Alpaca market-data credentials saved in Settings; uses IEX historical bars.'}</span>
+                  {dataSource === 'parquet' && marketDataArchiveAvailable === false && (
+                    <p className='mt-2 rounded-md border border-[#69542a] bg-[#211a0d] p-2 text-xs font-normal text-[#f1d38b]' role='status'>
+                      The historical archive is not downloaded yet. Go to <a className='font-semibold underline underline-offset-2' href='/settings'>Settings → Market data</a> and select “Download parquet archive” before running this simulation.
+                    </p>
+                  )}
                 </label>
                 <label className={fieldLabelClass}>
                   <InputLabel label='Simulation name' description='Optional name used to identify this saved simulation in history.' />

@@ -1,6 +1,8 @@
 services:
   backend:
     build: ./backend
+    volumes:
+      - ./market_data:/app/market_data
     environment:
       APP_ENV: development
       TRADING_MODE: simulation

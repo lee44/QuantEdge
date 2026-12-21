@@ -1,5 +1,5 @@
 'use client'
-import { Bell, Bot, ChartCandlestick, CircleDollarSign, LayoutDashboard, Settings, ShieldCheck, WalletCards, FlaskConical, Compass, Star, PanelLeftClose, PanelLeftOpen } from 'lucide-react'
+import { Bell, Bot, ChartCandlestick, CircleDollarSign, LayoutDashboard, Settings, ShieldCheck, WalletCards, FlaskConical, Compass, Star, ScrollText, PanelLeftClose, PanelLeftOpen } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
@@ -20,6 +20,7 @@ const links = [
   ['/simulations', 'Simulations', FlaskConical],
   ['/bots', 'Trading bots', Bot],
   ['/risk', 'Risk center', ShieldCheck],
+  ['/logs', 'Logs', ScrollText],
 ] as const
 /** Wrap authenticated pages in the shared navigation.
  *
@@ -52,6 +53,8 @@ function AuthenticatedShell({ children }: { children: React.ReactNode }) {
     queryFn: api.account,
     refetchInterval: pathname === '/' || pathname === '/portfolio' ? 5_000 : false,
   })
+  const notifications = useQuery({ queryKey: ['notifications'], queryFn: api.notifications, refetchInterval: 30_000 })
+  const unreadNotifications = notifications.data?.filter((item) => !item.read).length ?? 0
   const tradingMode = account.data?.trading_mode === 'LIVE' ? 'Live' : account.data?.trading_mode === 'PAPER' ? 'Paper' : account.data?.trading_mode === 'SIMULATION' ? 'Simulation' : 'Loading environment'
   return (
     <div className={cn('min-h-screen bg-[#070b11] text-[#e9f0f7] md:grid md:transition-[grid-template-columns] md:duration-300 md:ease-in-out', sidebarCollapsed ? 'md:grid-cols-[72px_1fr]' : 'md:grid-cols-[230px_1fr]')}>
@@ -97,9 +100,10 @@ function AuthenticatedShell({ children }: { children: React.ReactNode }) {
               <i className='mr-2 inline-block size-2 rounded-full bg-[#4ade80]' />
               {tradingMode}
             </span>
-            <Button variant='ghost' size='icon' aria-label='Notifications'>
-              <Bell />
-            </Button>
+            <Link href='/notifications' className='relative grid size-9 place-items-center rounded-md text-[#aebbc8] hover:bg-[#102521] hover:text-[#dffffc]' aria-label={`Notifications${unreadNotifications ? `, ${unreadNotifications} unread` : ''}`}>
+              <Bell className='size-[18px]' />
+              {unreadNotifications > 0 && <span className='absolute -right-1 -top-1 grid min-h-4 min-w-4 place-items-center rounded-full bg-[#38d6c7] px-1 text-[10px] font-bold text-[#07100f]'>{unreadNotifications > 99 ? '99+' : unreadNotifications}</span>}
+            </Link>
             <div className='grid size-8 place-items-center rounded-full bg-[#16302d] text-xs font-extrabold text-[#38d6c7]'>QE</div>
           </div>
         </header>

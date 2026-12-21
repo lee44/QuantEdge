@@ -139,8 +139,7 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
                         # A single unavailable account must not affect other users.
                         logger.warning("Connected bot evaluation failed for %s", user_id)
 
-    if settings.bot_worker_enabled:
-        app.state.bot_task = asyncio.create_task(evaluate_bots_periodically())
+    app.state.bot_task = asyncio.create_task(evaluate_bots_periodically())
 
     async def poll_connected_orders() -> None:
         """Recover each user's pending broker orders in their original environment."""

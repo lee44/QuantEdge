@@ -79,7 +79,10 @@ def run_research(symbol: str, analysis_date: date, provider: ResearchProvider, u
         if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:
             raise ResearchUnavailable(f"{provider} backend endpoint is invalid")
     user_root = Path.home() / ".quantedge" / "research" / sha256(user_id.encode()).hexdigest()
-    user_root.mkdir(parents=True, exist_ok=True)
+    try:
+        user_root.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise ResearchUnavailable("TradingAgents research storage is not writable") from exc
     environment = os.environ.copy()
     for name in ("ALPACA_API_KEY", "ALPACA_SECRET_KEY", "ALPACA_PAPER_API_KEY", "ALPACA_PAPER_SECRET_KEY", "ALPACA_LIVE_API_KEY", "ALPACA_LIVE_SECRET_KEY", "CREDENTIAL_ENCRYPTION_KEY"):
         environment.pop(name, None)

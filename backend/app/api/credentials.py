@@ -1,5 +1,7 @@
 """Authenticated settings routes for user-owned integration secrets."""
 
+from asyncio import to_thread
+from pathlib import Path
 from typing import Literal, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -38,11 +40,60 @@ async def credential_status(request: Request, response: Response, user: Authenti
     """
     response.headers["Cache-Control"] = "no-store"
     service = cast(CredentialService, request.app.state.credentials)
+    archive_path = request.app.state.settings.huggingface_market_data_path
     return {**service.status(user.id),
+            "market_data_archive_available": bool(archive_path and Path(archive_path).is_file()),
+            "local_llm_host_value": service.get(user.id, "local_llm_host"),
             "local_llm_model_value": service.get(user.id, "local_llm_model"),
             "ollama_model_value": service.get(user.id, "ollama_model"),
             "lm_studio_model_value": service.get(user.id, "lm_studio_model"),
             "research_provider_value": service.get(user.id, "research_provider")}
+
+
+@router.post("/market-data/download")
+async def download_market_data_archive(request: Request, response: Response, user: AuthenticatedUser = Depends(current_user), _csrf: None = Depends(csrf_protected)) -> dict[str, bool]:
+    """Download the public historical parquet archive to the configured backend path.
+
+    Args:
+        request: Request carrying backend settings.
+        response: Response used to prevent caching.
+        user: Authenticated user initiating the download.
+        _csrf: CSRF validation dependency.
+
+    Returns:
+        Whether the archive is available at the configured path.
+
+    Raises:
+        HTTPException: If the destination is not configured or the download fails.
+    """
+    del user
+    response.headers["Cache-Control"] = "no-store"
+    configured_path = request.app.state.settings.huggingface_market_data_path
+    if not configured_path:
+        raise HTTPException(status_code=503, detail="Configure HUGGINGFACE_MARKET_DATA_PATH before downloading the archive")
+    destination = Path(configured_path)
+    try:
+        from huggingface_hub import hf_hub_download
+
+        await to_thread(destination.parent.mkdir, parents=True, exist_ok=True)
+
+        await to_thread(
+            hf_hub_download,
+            repo_id="CryptoSpartan/stocks_bars_1m",
+            filename=destination.name,
+            repo_type="dataset",
+            local_dir=str(destination.parent),
+        )
+    except Exception as exc:
+        # Keep the specific Hub or filesystem failure visible to the operator;
+        # the exception string contains no user credential material.
+        reason = str(exc).strip() or type(exc).__name__
+        if isinstance(exc, PermissionError):
+            reason = f"{reason}. Make the mounted market-data directory writable by the backend user (UID 999), or set HUGGINGFACE_MARKET_DATA_PATH to a writable mounted path."
+        raise HTTPException(status_code=502, detail=f"Market data download failed: {reason}") from exc
+    if not destination.is_file():
+        raise HTTPException(status_code=502, detail="Dataset download completed without the configured parquet file")
+    return {"downloaded": True}
 
 
 @router.put("/{name}")

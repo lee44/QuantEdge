@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, cast
 
@@ -16,6 +17,7 @@ from app.services.tradingagents_research import ResearchProvider, ResearchUnavai
 ACTIVE_STATUSES = ("QUEUED", "RUNNING")
 JobRecord = ResearchJobRecord | PortfolioResearchJobRecord
 JobModel = type[ResearchJobRecord] | type[PortfolioResearchJobRecord]
+logger = logging.getLogger(__name__)
 
 
 def _utc_iso(value: datetime) -> str:
@@ -122,8 +124,9 @@ def execute_job(factory: sessionmaker[Session], job_id: str, arguments: tuple[An
     except ResearchUnavailable as exc:
         report = None
         error = str(exc)
-    except Exception:
+    except Exception as exc:
         # Provider diagnostics can contain secrets, so expose only a fixed error.
+        logger.error("Research job %s failed unexpectedly (%s)", job_id, type(exc).__name__)
         report = None
         error = "Research failed unexpectedly; check backend logs"
     with factory.begin() as session:

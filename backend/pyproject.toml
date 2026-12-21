@@ -16,11 +16,18 @@ dependencies = [
   "cryptography==47.0.0",
   "email-validator==2.2.0",
   "redis==5.2.1",
+  "celery==5.4.0",
+  "httpx==0.28.1",
+  "requests==2.34.2",
+  "alpaca-py==0.38.0",
   "huggingface-hub==0.33.1",
   "pyarrow==18.1.0",
 ]
 
 [project.optional-dependencies]
+research = [
+  "tradingagents @ git+https://github.com/TauricResearch/TradingAgents.git@v0.7.1",
+]
 kronos = [
   "torch>=2.0.0",
   "pandas>=3.0.6,<4",
@@ -29,7 +36,6 @@ kronos = [
   "safetensors==0.6.2",
 ]
 dev = [
-  "httpx==0.28.1",
   "mypy==1.14.1",
   "pytest==8.3.4",
   "pytest-cov==6.0.0",
@@ -57,6 +63,9 @@ plugins = ["pydantic.mypy"]
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+[tool.hatch.metadata]
+allow-direct-references = true
 
 [tool.hatch.build.targets.wheel]
 packages = ["app"]

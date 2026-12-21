@@ -54,6 +54,29 @@ export function TradingEnvironmentSettings({ userId }: { userId: string }) {
     }
   }
 
+  /** Change the signed-in user's live order permission.
+   *
+   * Args:
+   *   enabled: Whether live order submissions should be allowed.
+   *
+   * Returns:
+   *   A promise resolved after the backend confirms the setting.
+   */
+  async function setLiveTrading(enabled: boolean): Promise<void> {
+    setPending(true)
+    setMessage('')
+    try {
+      const result = await api.setLiveTrading(enabled)
+      client.setQueryData<TradingEnvironmentStatus>(['trading-environment', userId], result)
+      setMessage(enabled ? 'Live order submission enabled.' : 'Live order submission disabled.')
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Unable to update live trading.')
+    } finally {
+      setPending(false)
+      await client.invalidateQueries({ queryKey: ['trading-environment', userId] })
+    }
+  }
+
   const selected = status.data?.selected
   const paperReady = status.data?.paper_available === true
   const liveReady = status.data?.live_available === true && status.data?.live_enabled === true
@@ -74,14 +97,18 @@ export function TradingEnvironmentSettings({ userId }: { userId: string }) {
           <h3 className='font-semibold'>Paper</h3>
           <p className='mt-2 min-h-12 text-xs text-[#a8b7c5]'>Orders use your Alpaca paper account and paper funds.</p>
           <p className='mt-2 text-xs text-[#7f91a5]'>{status.data.paper_configured ? 'Paper keys saved' : 'Save both paper keys below'}</p>
-          {!paperReady && <p className='mt-2 text-xs text-[#fecdd3]'>Paper is unavailable. {status.data.reason ?? 'Verify saved broker credentials and account access before selecting a connected environment.'}</p>}
+          {!paperReady && <p className='mt-2 text-xs text-[#fecdd3]'>Paper is unavailable. {status.data.paper_reason ?? (status.data.paper_configured ? 'Verify saved broker credentials and account access.' : 'Save both paper keys below.')}</p>}
           <Button className='mt-3' type='button' variant={selected === 'PAPER' && selectedActive ? 'secondary' : 'outline'} disabled={pending || (selected === 'PAPER' && selectedActive) || !paperReady} onClick={() => void select('PAPER')}>{selected === 'PAPER' ? (selectedActive ? 'Active' : 'Unavailable') : 'Switch to Paper'}</Button>
         </div>
         <div className={`rounded-lg border p-4 ${selected === 'LIVE' ? 'border-[#fb7185] bg-[#32151d]' : 'border-[#2a3b4d]'}`}>
           <h3 className='font-semibold'>Live</h3>
           <p className='mt-2 min-h-12 text-xs text-[#a8b7c5]'>Real-money orders are sent to your Alpaca live account.</p>
-          {!liveReady && <p className='mt-2 text-xs text-[#fecdd3]'>Live is unavailable. {status.data.live_configured ? 'Verify saved broker credentials and account access before selecting a connected environment.' : 'Save both live keys below, then verify broker credentials and account access before selecting a connected environment.'}</p>}
+          {status.data.live_enabled && !liveReady && <p className='mt-2 text-xs text-[#fecdd3]'>Live is unavailable. {status.data.live_configured ? 'Verify saved broker credentials and account access before selecting a connected environment.' : 'Save both live keys below, then verify broker credentials and account access before selecting a connected environment.'}</p>}
           {liveReady && <p className='mt-2 text-xs text-[#7f91a5]'>Live keys saved and account access verified.</p>}
+          {liveReady && <div className='mt-4 flex items-center justify-between gap-3 rounded-md border border-[#51323a] bg-[#21151a] p-3'>
+            <div><p className='text-sm font-medium'>Allow live orders</p><p className='mt-1 text-xs text-[#a8b7c5]'>When off, Live can remain selected but order submissions are blocked.</p></div>
+            <Button type='button' role='switch' aria-checked={status.data.live_orders_enabled} variant={status.data.live_orders_enabled ? 'secondary' : 'outline'} disabled={pending} onClick={() => void setLiveTrading(!status.data.live_orders_enabled)}>{status.data.live_orders_enabled ? 'On' : 'Off'}</Button>
+          </div>}
           <Button className='mt-3' type='button' variant={selected === 'LIVE' && selectedActive ? 'secondary' : 'outline'} disabled={pending || (selected === 'LIVE' && selectedActive) || !liveReady} onClick={() => { setConfirmation(''); setMessage(''); setLiveDialogOpen(true) }}>{selected === 'LIVE' ? (selectedActive ? 'Active' : 'Unavailable') : 'Switch to Live'}</Button>
         </div>
       </div>}

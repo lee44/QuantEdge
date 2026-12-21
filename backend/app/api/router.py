@@ -670,8 +670,56 @@ async def notifications(request: Request, user: AuthenticatedUser = Depends(curr
     Returns:
         Recent audit events as notification records.
     """
-    events = _trading(request, user).repository.list_audit_events(user.id, 20)
-    return [{"id": event.id, "type": event.event_type, "message": f"{event.event_type}: {event.detail or 'recorded'}", "created_at": event.created_at, "read": False} for event in events]
+    from app.models import AuditLogRecord, NotificationReadRecord
+
+    with request.app.state.session_factory() as session:
+        events = list(session.scalars(select(AuditLogRecord).where(AuditLogRecord.user_id == user.id).order_by(AuditLogRecord.created_at.desc()).limit(100)).all())
+        ids = [event.id for event in events]
+        read_ids = set(session.scalars(select(NotificationReadRecord.audit_id).where(NotificationReadRecord.user_id == user.id, NotificationReadRecord.audit_id.in_(ids))).all()) if ids else set()
+    return [{"id": event.id, "type": event.event_type, "message": f"{event.event_type}: {event.detail or 'recorded'}", "created_at": event.created_at, "read": event.id in read_ids} for event in events]
+
+
+@router.post("/notifications/read-all")
+async def mark_all_notifications_read(request: Request, user: AuthenticatedUser = Depends(current_user)) -> dict[str, int]:
+    """Mark all current audit notifications read for the authenticated user.
+
+    Args:
+        request: HTTP request with the application session factory.
+        user: Authenticated account owner.
+
+    Returns:
+        Number of notifications newly marked read.
+    """
+    from app.models import AuditLogRecord, NotificationReadRecord
+
+    with request.app.state.session_factory() as session:
+        events = session.scalars(select(AuditLogRecord).where(AuditLogRecord.user_id == user.id)).all()
+        existing = set(session.scalars(select(NotificationReadRecord.audit_id).where(NotificationReadRecord.user_id == user.id)).all())
+        new_records = [NotificationReadRecord(user_id=user.id, audit_id=event.id) for event in events if event.id not in existing]
+        session.add_all(new_records)
+        session.commit()
+    return {"updated": len(new_records)}
+
+
+@router.post("/notifications/{notification_id}/read", status_code=204)
+async def mark_notification_read(request: Request, notification_id: str, user: AuthenticatedUser = Depends(current_user)) -> None:
+    """Mark one of the user's audit notifications read.
+
+    Args:
+        request: HTTP request with the application session factory.
+        notification_id: Audit event identifier.
+        user: Authenticated account owner.
+    """
+    from app.models import AuditLogRecord, NotificationReadRecord
+
+    with request.app.state.session_factory() as session:
+        event = session.scalar(select(AuditLogRecord).where(AuditLogRecord.id == notification_id, AuditLogRecord.user_id == user.id))
+        if event is None:
+            raise HTTPException(status_code=404, detail="Notification not found")
+        marker = session.scalar(select(NotificationReadRecord).where(NotificationReadRecord.user_id == user.id, NotificationReadRecord.audit_id == event.id))
+        if marker is None:
+            session.add(NotificationReadRecord(user_id=user.id, audit_id=event.id))
+            session.commit()
 
 
 @router.get("/audit")

@@ -148,6 +148,38 @@ def test_local_provider_needs_model_before_process():
         research.run_research("AAPL", date(2026, 12, 4), "ollama", "user", None, None, "openai/gpt-4.1")
 
 
+def test_unwritable_research_home_returns_actionable_error(monkeypatch, tmp_path):
+    """Report storage permission failures without exposing filesystem paths.
+
+    Args:
+        monkeypatch: Pytest patch fixture.
+        tmp_path: Temporary home directory.
+    """
+    monkeypatch.setattr(research.Path, "home", lambda: tmp_path)
+    original_mkdir = research.Path.mkdir
+
+    def deny_research_storage(path, *args, **kwargs):
+        """Simulate a container home owned by another user.
+
+        Args:
+            path: Directory being created.
+            *args: Positional mkdir arguments.
+            **kwargs: Keyword mkdir arguments.
+
+        Returns:
+            None when a non-research directory is created.
+        """
+        if ".quantedge" in path.parts:
+            raise PermissionError("private path")
+        return original_mkdir(path, *args, **kwargs)
+
+    monkeypatch.setattr(research.Path, "mkdir", deny_research_storage)
+    with pytest.raises(research.ResearchUnavailable, match="research storage is not writable") as error:
+        research.run_research("NVDA", date(2026, 12, 15), "ollama", "user", None, None,
+                              "openai/gpt-4.1", "qwen3:8b")
+    assert "private path" not in str(error.value)
+
+
 def test_local_provider_rejects_endpoint_credentials():
     """Keep URL credentials out of child arguments and error responses."""
     with pytest.raises(research.ResearchUnavailable, match="endpoint is invalid"):

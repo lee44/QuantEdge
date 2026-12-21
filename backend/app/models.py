@@ -25,6 +25,7 @@ class UserRecord(Base):
     role: Mapped[str] = mapped_column(String(20), default="ADMIN")
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     selected_environment: Mapped[str] = mapped_column(String(20), default="SIMULATION", server_default="SIMULATION")
+    live_orders_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -229,6 +230,16 @@ class AuditLogRecord(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, index=True
     )
+
+
+class NotificationReadRecord(Base):
+    __tablename__ = "notification_reads"
+    __table_args__ = (UniqueConstraint("user_id", "audit_id"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    audit_id: Mapped[str] = mapped_column(ForeignKey("audit_logs.id", ondelete="CASCADE"), index=True)
+    read_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class SimulationExperimentRecord(Base):

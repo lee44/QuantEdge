@@ -40,13 +40,34 @@ docker build -f Dockerfile.unraid -t quantedge:local .
 
 This builds the web UI with the API URL set to `http://192.168.1.111:8000/api/v1`. That URL is compiled into the frontend, so rebuild if the Unraid address changes. The browser must be able to reach both published ports.
 
-## 3. Start the container
+The image also installs the backend's `research` extra, which includes TradingAgents. After recreating the container, verify the package in the running image with `docker exec quantedge python -c "import tradingagents; print(tradingagents.__file__)"`. Rebuilding the image alone does not update an existing container.
+
+## 3. Choose simulation market data
+
+Simulations support either Alpaca historical IEX data or the downloaded parquet archive. For the archive option, download the dataset on a computer with Python and Hugging Face access:
+
+```sh
+cd /path/to/QuantEdge/backend
+python scripts/download_huggingface_market_data.py /mnt/user/appdata/quantedge/market_data
+```
+
+This creates `/mnt/user/appdata/quantedge/market_data/stocks_bars_1m.parquet`. Mount that directory at `/app/market_data` when starting the container so the Settings download button can write there. The image uses `/app/market_data/stocks_bars_1m.parquet` as its default archive path. The Alpaca option uses the market-data credentials saved in the app's Settings and does not need this download.
+
+Create the mount directory before starting the container and make it writable by the container's `app` user (UID 999):
+
+```sh
+mkdir -p /mnt/user/appdata/quantedge/market_data
+chown 999:999 /mnt/user/appdata/quantedge/market_data
+```
+
+## 4. Start the container
 
 ```sh
 docker run -d \
   --name quantedge \
   --restart unless-stopped \
   --env-file /mnt/user/appdata/quantedge/quantedge.env \
+  -v /mnt/user/appdata/quantedge/market_data:/app/market_data \
   -p 3000:3000 \
   -p 8000:8000 \
   quantedge:local

@@ -52,15 +52,14 @@ python -m alembic upgrade head
 python -m uvicorn app.main:app --reload
 ```
 
-Bot evaluation runs in a dedicated process so API replicas do not each schedule the same fleet. After applying migrations, start one or more worker processes with `BOT_WORKER_ENABLED=true`; database leases coordinate ownership across them:
+Bot evaluation starts automatically with each backend process. Database leases coordinate ownership across API replicas and dedicated worker processes:
 
 ```powershell
 cd backend
-$env:BOT_WORKER_ENABLED = "true"
 python -m workers.bot_worker
 ```
 
-Keep `BOT_WORKER_ENABLED` unset for API processes. The worker shares the backend database and configuration, and it continues to submit orders only through the centralized trading service. Bot strategies use completed regular-session daily bars, with the U.S. equity session boundary set to 4 p.m. America/New_York; each completed bar is persisted as processed so repeated polling does not reevaluate it.
+The worker shares the backend database and configuration, and it continues to submit orders only through the centralized trading service. Bot strategies use completed regular-session daily bars, with the U.S. equity session boundary set to 4 p.m. America/New_York; each completed bar is persisted as processed so repeated polling does not reevaluate it.
 
 For access from another device on your LAN, use `python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload` or run `app/main.py`, which uses the LAN-accessible development bind by default.
 
@@ -78,7 +77,7 @@ Open <http://localhost:3000>. API documentation is at <http://localhost:8000/doc
 
 Each signed-in user can save their own Alpaca market-data key pair and OpenAI research key in **Settings → General**. The backend encrypts these values before storing them in the database. The browser receives only configured status, never a saved value. Removing a key clears that user's value. These credentials do not switch the trading environment or enable live orders; simulation remains available without them.
 
-Settings also accepts separate Alpaca paper and live account keys and shows the server's trading-environment status. Paper and Live selection remain unavailable while the per-user broker execution and recovery path is incomplete. Saving keys never activates either mode. Live additionally requires an operator-managed backend gate. If legacy configuration requests `TRADING_MODE=paper` or `TRADING_MODE=live`, the backend logs that the mode is unavailable and starts in simulation; the process-wide broker is not activated. Use simulation while connected paths are completed and verified.
+Settings accepts separate Alpaca paper and live account keys and shows trading-environment status. Live selection requires verified credentials and the backend operator gate. Live order submission also requires the user's explicit **Allow live orders** switch; it is off by default and enforced by the backend. Turning it off blocks new Live orders while leaving order reconciliation available.
 
 Before saving credentials, set a persistent `CREDENTIAL_ENCRYPTION_KEY` in `backend/.env` or the backend process environment. Generate a Fernet key once with `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"` and store it outside version control. Use the same key after restarts and across backend processes. Losing or rotating it without re-encrypting stored values makes existing credentials unreadable. Keep database, session, and encryption configuration on the backend host.
 
