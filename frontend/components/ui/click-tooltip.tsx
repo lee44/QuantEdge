@@ -12,6 +12,7 @@ export interface ClickTooltipProps {
   triggerClassName?: string
   asChild?: boolean
   disabled?: boolean
+  clickOnly?: boolean
 }
 
 /** Provide a click-persistent tooltip that closes outside the control.
@@ -24,11 +25,12 @@ export interface ClickTooltipProps {
  *   triggerClassName: Optional classes for the trigger button.
  *   asChild: Preserve an existing control's click behavior and show help on hover.
  *   disabled: Hide the tooltip when its label is already visible.
+ *   clickOnly: Open the tooltip only when its trigger is clicked.
  *
  * Returns:
  *   A keyboard-accessible click-to-toggle tooltip.
  */
-export function ClickTooltip({ "aria-label": ariaLabel, children, content, className, triggerClassName, asChild = false, disabled = false }: ClickTooltipProps) {
+export function ClickTooltip({ "aria-label": ariaLabel, children, content, className, triggerClassName, asChild = false, disabled = false, clickOnly = false }: ClickTooltipProps) {
   const [open, setOpen] = React.useState(false)
   const [pinned, setPinned] = React.useState(false)
   const [position, setPosition] = React.useState({ left: 0, top: 0, maxWidth: 384 })
@@ -81,11 +83,21 @@ export function ClickTooltip({ "aria-label": ariaLabel, children, content, class
     <span
       ref={rootRef}
       className={cn(asChild ? "contents" : "relative inline-flex", className)}
+      onClick={(event) => {
+        if (!asChild || disabled || !clickOnly) return
+        if (open) {
+          setPinned(false)
+          setOpen(false)
+        } else {
+          setPinned(true)
+          showTooltip((rootRef.current?.firstElementChild as HTMLElement | null) ?? event.currentTarget)
+        }
+      }}
       onMouseEnter={(event) => {
-        if (!disabled) showTooltip(asChild ? (rootRef.current?.firstElementChild as HTMLElement | null) ?? event.currentTarget : event.currentTarget)
+        if (!disabled && !clickOnly) showTooltip(asChild ? (rootRef.current?.firstElementChild as HTMLElement | null) ?? event.currentTarget : event.currentTarget)
       }}
       onMouseLeave={() => {
-        if (!pinned) closeTimer.current = setTimeout(() => setOpen(false), 250)
+        if (!clickOnly && !pinned) closeTimer.current = setTimeout(() => setOpen(false), 250)
       }}
     >
       {asChild ? children : <button
@@ -110,9 +122,9 @@ export function ClickTooltip({ "aria-label": ariaLabel, children, content, class
         <div
           ref={tooltipRef}
           role="tooltip"
-          onMouseEnter={() => { if (closeTimer.current) clearTimeout(closeTimer.current) }}
+          onMouseEnter={() => { if (!clickOnly && closeTimer.current) clearTimeout(closeTimer.current) }}
           onMouseLeave={() => {
-            if (!pinned) closeTimer.current = setTimeout(() => setOpen(false), 250)
+            if (!clickOnly && !pinned) closeTimer.current = setTimeout(() => setOpen(false), 250)
           }}
           onMouseDown={(event) => event.stopPropagation()}
           onWheel={(event) => event.stopPropagation()}

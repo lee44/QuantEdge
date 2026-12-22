@@ -24,6 +24,22 @@ export default function SettingsPage() {
   const administrationTab = useRef<HTMLButtonElement>(null)
   const isAdmin = me.data?.role === 'ADMIN'
   const activeTab = isAdmin ? selectedTab : 'general'
+  const tradingEnvironment = useQuery({
+    queryKey: ['trading-environment', me.data?.id],
+    queryFn: api.tradingEnvironment,
+    enabled: Boolean(me.data?.id),
+  })
+  const credentials = useQuery({
+    queryKey: ['credentials', me.data?.id],
+    queryFn: api.credentials,
+    enabled: Boolean(me.data?.id),
+  })
+  const users = useQuery({
+    queryKey: ['users'],
+    queryFn: api.users,
+    enabled: Boolean(me.data?.id && isAdmin),
+  })
+  const settingsLoading = me.isPending || tradingEnvironment.isPending || credentials.isPending || (isAdmin && users.isPending)
 
   /** Move focus and selection between the available settings tabs.
    *
@@ -40,7 +56,7 @@ export default function SettingsPage() {
 
   return (
     <AppShell>
-      {me.isPending ? (
+      {settingsLoading ? (
         <PageSkeleton variant='settings' />
       ) : (
         <PageLayout>

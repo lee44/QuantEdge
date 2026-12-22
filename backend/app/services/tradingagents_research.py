@@ -46,7 +46,7 @@ def run_research(symbol: str, analysis_date: date, provider: ResearchProvider, u
                  openai_key: str | None, tauric_key: str | None, openai_model: str,
                  ollama_model: str | None = None, ollama_base_url: str = "http://localhost:11434/v1",
                  lm_studio_model: str | None = None, lm_studio_base_url: str = "http://localhost:1234/v1",
-                 position_context: dict[str, object] | None = None) -> dict[str, object]:
+                 quick: bool = False, position_context: dict[str, object] | None = None) -> dict[str, object]:
     """Run the installed TradingAgents graph in a separate backend process.
 
     Args:
@@ -62,6 +62,7 @@ def run_research(symbol: str, analysis_date: date, provider: ResearchProvider, u
         lm_studio_model: Model ID served by LM Studio.
         lm_studio_base_url: LM Studio OpenAI-compatible endpoint.
         position_context: Server-sourced position snapshot, when requested.
+        quick: Run the reduced analyst/debate workflow.
 
     Returns:
         Research sections and provider provenance.
@@ -102,6 +103,7 @@ def run_research(symbol: str, analysis_date: date, provider: ResearchProvider, u
     context_path = user_root / f"position-{uuid4().hex}.json" if position_context else None
     if context_path:
         context_path.write_text(json.dumps(position_context), encoding="utf-8")
+    environment["TRADINGAGENTS_QUICK_REPORT"] = "1" if quick else "0"
     command = [_research_python(), "-m", "app.services.tradingagents_worker", symbol,
                analysis_date.isoformat(), provider, model.strip(), str(output_path)]
     if context_path:

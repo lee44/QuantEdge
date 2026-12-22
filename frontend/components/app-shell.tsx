@@ -1,6 +1,6 @@
 'use client'
-import { Bell, Bot, ChartCandlestick, CircleDollarSign, LayoutDashboard, Settings, ShieldCheck, WalletCards, FlaskConical, Compass, Star, ScrollText, PanelLeftClose, PanelLeftOpen } from 'lucide-react'
-import { useQuery } from '@tanstack/react-query'
+import { Bell, Bot, ChartCandlestick, CircleDollarSign, LayoutDashboard, Settings, ShieldCheck, WalletCards, FlaskConical, Compass, Star, ScrollText, PanelLeftClose, PanelLeftOpen, Circle, Info, LogOut, UserRound } from 'lucide-react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
 import { AuthGate } from '@/components/auth-gate'
@@ -21,6 +21,7 @@ const links = [
   ['/bots', 'Trading bots', Bot],
   ['/risk', 'Risk center', ShieldCheck],
   ['/logs', 'Logs', ScrollText],
+  ['/notifications', 'Notifications', Bell],
 ] as const
 /** Wrap authenticated pages in the shared navigation.
  *
@@ -48,6 +49,20 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 function AuthenticatedShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname()
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
+  const [notificationsOpen, setNotificationsOpen] = useState(false)
+  const [profileOpen, setProfileOpen] = useState(false)
+  const client = useQueryClient()
+  const me = useQuery({ queryKey: ['auth', 'me'], queryFn: api.me, retry: false })
+  const router = useRouter()
+  const logout = useMutation({
+    mutationFn: api.logout,
+    onSuccess: async () => {
+      await client.invalidateQueries({ queryKey: ['auth'] })
+      await client.invalidateQueries({ queryKey: ['me'] })
+      setProfileOpen(false)
+      router.refresh()
+    },
+  })
   const account = useQuery({
     queryKey: ['account'],
     queryFn: api.account,
@@ -82,7 +97,8 @@ function AuthenticatedShell({ children }: { children: React.ReactNode }) {
               href={href}
             >
               <Icon className='size-[17px] shrink-0' />
-              {!sidebarCollapsed && <span>{label}</span>}
+              {!sidebarCollapsed && <span className='min-w-0 flex-1'>{label}</span>}
+              {href === '/notifications' && unreadNotifications > 0 && <span className={cn('grid min-h-4 min-w-4 place-items-center rounded-full bg-[#38d6c7] px-1 text-[10px] font-bold text-[#07100f]', sidebarCollapsed && 'absolute right-0 top-0')}>{unreadNotifications > 99 ? '99+' : unreadNotifications}</span>}
             </Link></ClickTooltip>
           ))}
         </nav>
@@ -100,11 +116,38 @@ function AuthenticatedShell({ children }: { children: React.ReactNode }) {
               <i className='mr-2 inline-block size-2 rounded-full bg-[#4ade80]' />
               {tradingMode}
             </span>
-            <Link href='/notifications' className='relative grid size-9 place-items-center rounded-md text-[#aebbc8] hover:bg-[#102521] hover:text-[#dffffc]' aria-label={`Notifications${unreadNotifications ? `, ${unreadNotifications} unread` : ''}`}>
-              <Bell className='size-[18px]' />
-              {unreadNotifications > 0 && <span className='absolute -right-1 -top-1 grid min-h-4 min-w-4 place-items-center rounded-full bg-[#38d6c7] px-1 text-[10px] font-bold text-[#07100f]'>{unreadNotifications > 99 ? '99+' : unreadNotifications}</span>}
-            </Link>
-            <div className='grid size-8 place-items-center rounded-full bg-[#16302d] text-xs font-extrabold text-[#38d6c7]'>QE</div>
+            <div className='relative'>
+              <Button variant='ghost' size='icon' className='relative text-[#aebbc8] hover:bg-[#102521] hover:text-[#dffffc]' aria-label={`Notifications${unreadNotifications ? `, ${unreadNotifications} unread` : ''}`} aria-expanded={notificationsOpen} aria-controls='notification-popover' onClick={() => setNotificationsOpen((open) => !open)}>
+                <Bell className='size-[18px]' />
+                {unreadNotifications > 0 && <span className='absolute -right-1 -top-1 grid min-h-4 min-w-4 place-items-center rounded-full bg-[#38d6c7] px-1 text-[10px] font-bold text-[#07100f]'>{unreadNotifications > 99 ? '99+' : unreadNotifications}</span>}
+              </Button>
+              {notificationsOpen && <div id='notification-popover' role='dialog' aria-label='Recent notifications' className='absolute right-0 top-11 z-50 flex max-h-[min(28rem,75vh)] w-[min(24rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-lg border border-[#1d2a38] bg-[#0a1119] shadow-2xl'>
+                <div className='flex items-center justify-between border-b border-[#1d2a38] px-4 py-3'><strong className='text-sm'>Notifications</strong><span className='text-xs text-[#7f91a5]'>{unreadNotifications} unread</span></div>
+                <div className='min-h-0 flex-1 overflow-y-auto'>
+                  {notifications.isPending && <p className='p-4 text-sm text-[#7f91a5]'>Loading notifications…</p>}
+                  {notifications.isError && <p className='p-4 text-sm text-[#fecdd3]' role='alert'>Unable to load notifications.</p>}
+                  {notifications.isSuccess && !notifications.data.length && <p className='p-4 text-sm text-[#7f91a5]'>No notifications yet.</p>}
+                  {notifications.data?.map((item) => <div key={item.id} className={cn('flex gap-3 border-b border-[#1d2a38] px-4 py-3 last:border-0', !item.read && 'bg-[#0b151c]')}>
+                    {item.read ? <Circle className='mt-0.5 size-4 shrink-0 text-[#647587]' /> : <Info className='mt-0.5 size-4 shrink-0 text-[#38d6c7]' />}
+                    <div className='min-w-0'><p className='break-words text-sm text-[#e9f0f7]'>{item.message}</p><time className='mt-1 block text-xs text-[#7f91a5]' dateTime={item.created_at}>{new Date(item.created_at).toLocaleString()}</time></div>
+                  </div>)}
+                </div>
+                <Link href='/notifications' onClick={() => setNotificationsOpen(false)} className='border-t border-[#1d2a38] px-4 py-3 text-center text-sm font-medium text-[#38d6c7] hover:bg-[#102521]'>View all notifications</Link>
+              </div>}
+            </div>
+            <div className='relative'>
+              <Button variant='ghost' size='icon' aria-label='Account menu' aria-expanded={profileOpen} aria-controls='account-popover' className='size-9 rounded-full bg-[#16302d] text-xs font-extrabold text-[#38d6c7] hover:bg-[#20534c]' onClick={() => setProfileOpen((open) => !open)}>QE</Button>
+              {profileOpen && <div id='account-popover' role='dialog' aria-label='Account menu' className='absolute right-0 top-11 z-50 w-64 overflow-hidden rounded-lg border border-[#1d2a38] bg-[#0a1119] shadow-2xl'>
+                <div className='flex items-center gap-3 border-b border-[#1d2a38] px-4 py-3'>
+                  <span className='grid size-9 shrink-0 place-items-center rounded-full bg-[#16302d] text-[#38d6c7]'><UserRound className='size-4' /></span>
+                  <div className='min-w-0'><strong className='block truncate text-sm'>{me.data?.email ?? 'Signed-in account'}</strong><span className='text-xs text-[#7f91a5]'>{me.data?.role ?? 'Account'}</span></div>
+                </div>
+                <div className='border-b border-[#1d2a38] px-4 py-3'><span className='block text-[10px] font-semibold uppercase tracking-[1.2px] text-[#7f91a5]'>Trading environment</span><span className='mt-1 flex items-center gap-2 text-sm'><i className='inline-block size-2 rounded-full bg-[#4ade80]' />{tradingMode}</span></div>
+                <Link href='/settings' onClick={() => setProfileOpen(false)} className='flex items-center gap-3 px-4 py-3 text-sm text-[#aebbc8] hover:bg-[#102521] hover:text-[#dffffc]'><Settings className='size-4' />Settings</Link>
+                <button type='button' disabled={logout.isPending} onClick={() => logout.mutate()} className='flex w-full items-center gap-3 border-t border-[#1d2a38] px-4 py-3 text-left text-sm text-[#aebbc8] hover:bg-[#102521] hover:text-[#dffffc] disabled:opacity-50'><LogOut className='size-4' />{logout.isPending ? 'Signing out…' : 'Sign out'}</button>
+                {logout.error && <p role='alert' className='px-4 pb-3 text-xs text-[#fecdd3]'>{logout.error.message}</p>}
+              </div>}
+            </div>
           </div>
         </header>
         {children}

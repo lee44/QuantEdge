@@ -93,7 +93,7 @@ export function Phase5Panel({ symbol, includePosition = false }: { symbol: strin
     refetchInterval: (query) => query.state.data?.status === 'QUEUED' || query.state.data?.status === 'RUNNING' ? 3000 : false,
   })
   const start = useMutation({
-    mutationFn: () => api.startTradingAgentsResearch(symbol, includePosition),
+    mutationFn: (quick: boolean) => api.startTradingAgentsResearch(symbol, includePosition, quick),
     onSuccess: (job) => {
       queryClient.setQueryData<ResearchJob[]>(['research-jobs', symbol, includePosition], (current) => [job, ...(current ?? []).filter((item) => item.id !== job.id)])
       setSelectedJobId(null)
@@ -122,9 +122,14 @@ export function Phase5Panel({ symbol, includePosition = false }: { symbol: strin
         {settings.isSuccess && !provider && <p className='mt-2 text-sm text-[#8da0b3]'>Choose a research provider in Settings before generating a report.</p>}
         {settings.isSuccess && provider && missingConfiguration && <p className='mt-2 text-sm text-[#8da0b3]'>Save the {provider === 'openai' ? 'OpenAI API key' : 'model ID'} in Settings before generating a report.</p>}
         {settings.isError && <p role='alert' className='mt-2 text-sm text-[#fb7185]'>Unable to load research settings.</p>}
-        <Button type='button' className='mt-4' disabled={!provider || missingConfiguration || settings.isPending || settings.isError || start.isPending || activeForProvider} onClick={() => start.mutate()}>
-          {start.isPending ? 'Starting…' : activeForProvider ? 'Research in progress' : `Research ${symbol}`}
-        </Button>
+        <div className='mt-4 flex gap-2'>
+          <Button type='button' disabled={!provider || missingConfiguration || settings.isPending || settings.isError || start.isPending || activeForProvider} onClick={() => start.mutate(true)}>
+            {start.isPending ? 'Starting…' : 'Quick Report'}
+          </Button>
+          <Button type='button' variant='secondary' disabled={!provider || missingConfiguration || settings.isPending || settings.isError || start.isPending || activeForProvider} onClick={() => start.mutate(false)}>
+            Full Analysis Report
+          </Button>
+        </div>
         {start.isError && <p role='alert' className='mt-3 text-sm text-[#fb7185]'>{start.error.message}</p>}
         </DialogContent>
       </Dialog>

@@ -229,7 +229,7 @@ export const api = {
   screener: () => request<ScreenerRow[]>("/screener"),
   discover: () => request<DiscoverResults>("/discover"),
   advisory: (symbol: string) => request<{ analysis: { action: string; reason: string; disclaimer: string } }>(`/advisory/${symbol}`),
-  startTradingAgentsResearch: (symbol: string, includePosition = false) => request<ResearchJob>("/research/tradingagents", { method: "POST", body: JSON.stringify({ symbol, include_position: includePosition }) }),
+  startTradingAgentsResearch: (symbol: string, includePosition = false, quick = false) => request<ResearchJob>("/research/tradingagents", { method: "POST", body: JSON.stringify({ symbol, include_position: includePosition, quick }) }),
   tradingAgentsJobs: (symbol: string, includePosition = false) => request<ResearchJob[]>(`/research/tradingagents?symbol=${encodeURIComponent(symbol)}&include_position=${includePosition}`),
   tradingAgentsJob: (id: string, includePosition = false) => request<ResearchJob>(`/research/tradingagents/${encodeURIComponent(id)}?include_position=${includePosition}`),
   notifications: () => request<Array<{ id: string; type: string; message: string; created_at: string; read: boolean }>>("/notifications"),

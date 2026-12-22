@@ -9,7 +9,7 @@ from pathlib import Path
 
 
 def generate_report(symbol: str, analysis_date: str, provider: str, model: str, output_path: Path,
-                    context_path: Path | None = None) -> None:
+                    context_path: Path | None = None, mode: str = "full") -> None:
     """Generate a full TradingAgents report without sharing package globals.
 
     Args:
@@ -19,6 +19,7 @@ def generate_report(symbol: str, analysis_date: str, provider: str, model: str, 
         model: Model identifier served by that provider.
         output_path: Private JSON result path for the parent process.
         context_path: Private server-sourced position snapshot, if supplied.
+        mode: ``quick`` for the reduced workflow, otherwise the full workflow.
     """
     if provider == "lm_studio":
         # TradingAgents uses an OpenAI-compatible client for LM Studio. The
@@ -38,7 +39,18 @@ def generate_report(symbol: str, analysis_date: str, provider: str, model: str, 
                    "deep_think_provider": graph_provider, "quick_think_llm": model.removeprefix("openai/") if provider == "openai" else model,
                    "deep_think_llm": model.removeprefix("openai/") if provider == "openai" else model,
                    "checkpoint_enabled": False})
-    graph = TradingAgentsGraph(config=config)
+    quick = mode == "quick" or os.environ.get("TRADINGAGENTS_QUICK_REPORT") == "1"
+    if quick:
+        config.update({"max_debate_rounds": 1, "max_risk_discuss_rounds": 1})
+    selected_analysts = ("market", "news") if quick else ("market", "social", "news", "fundamentals")
+    try:
+        graph = TradingAgentsGraph(selected_analysts=selected_analysts, config=config)
+    except TypeError as exc:
+        # Older TradingAgents builds and deterministic test doubles accept only
+        # the original config argument; retain compatibility for full reports.
+        if quick or "selected_analysts" not in str(exc):
+            raise
+        graph = TradingAgentsGraph(config=config)
     context = None
     if context_path:
         snapshot = json.loads(context_path.read_text(encoding="utf-8"))
@@ -79,4 +91,5 @@ def generate_report(symbol: str, analysis_date: str, provider: str, model: str, 
 
 if __name__ == "__main__":
     generate_report(sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], Path(sys.argv[5]),
-                    Path(sys.argv[6]) if len(sys.argv) > 6 else None)
+                    Path(sys.argv[6]) if len(sys.argv) > 6 and sys.argv[6] else None,
+                    sys.argv[7] if len(sys.argv) > 7 else "full")

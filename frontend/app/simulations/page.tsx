@@ -113,6 +113,7 @@ function InfoLabel({ label, description }: { label: string; description: string 
     <ClickTooltip
       aria-label={`${label}: ${description}`}
       content={description}
+      clickOnly
       triggerClassName='border-b border-dotted border-[#7f91a5] transition-colors hover:border-[#38d6c7] hover:text-[#38d6c7]'
     >
       {label}
@@ -127,6 +128,7 @@ function InputLabel({ label, description }: { label: string; description: string
       <ClickTooltip
         aria-label={`About ${label}`}
         content={description}
+        clickOnly
         triggerClassName='text-[#7f91a5] transition-colors hover:text-[#38d6c7]'
       >
         <Info className='size-3.5' />
@@ -185,9 +187,9 @@ function simulationRuntime(startedAt?: string | null, finishedAt?: string | null
   if (!startedAt) return inProgress ? 'Starting…' : 'Runtime unavailable'
   const elapsedMilliseconds = (finishedAt ? new Date(finishedAt).getTime() : currentTime) - new Date(startedAt).getTime()
   if (!Number.isFinite(elapsedMilliseconds) || elapsedMilliseconds < 0) return 'Runtime unavailable'
-  if (elapsedMilliseconds < 1000) return `${elapsedMilliseconds} ms`
-  const totalSeconds = elapsedMilliseconds / 1000
-  if (totalSeconds < 60) return `${totalSeconds.toFixed(1)} s`
+  const totalSeconds = Math.floor(elapsedMilliseconds / 1000)
+  if (totalSeconds < 1) return inProgress ? '0 s' : `${elapsedMilliseconds} ms`
+  if (totalSeconds < 60) return `${totalSeconds} s`
   const minutes = Math.floor(totalSeconds / 60)
   const seconds = Math.round(totalSeconds % 60)
   return `${minutes}m ${seconds}s`
@@ -883,19 +885,19 @@ export default function SimulationsPage() {
                           </div>
                         )}
                         <div className='flex items-center justify-between gap-3 sm:col-start-2 sm:row-start-1 sm:flex-col sm:items-end'>
-                          <div className='flex flex-wrap items-start justify-end gap-3 text-[11px] text-[#7f91a5]'>
+                          <div className='flex flex-wrap items-start justify-end gap-3 text-xs text-[#7f91a5]'>
                             <div className='text-right'>
-                              <div className='text-[10px] uppercase tracking-wide text-[#607489]'>Created</div>
+                              <div className='text-xs uppercase tracking-wide text-[#607489]'>Created</div>
                               <div className='text-white'>{new Date(item.created_at).toLocaleString()}</div>
                             </div>
                             {!isRunning && (
                               <>
                                 <div className='text-right'>
-                                  <div className='text-[10px] uppercase tracking-wide text-[#607489]'>Completed</div>
+                                  <div className='text-xs uppercase tracking-wide text-[#607489]'>Completed</div>
                                   <div className='text-white'>{item.finished_at ? new Date(item.finished_at).toLocaleString() : 'Unavailable'}</div>
                                 </div>
                                 <div className='text-right'>
-                                  <div className='text-[10px] uppercase tracking-wide text-[#607489]'>Duration</div>
+                                  <div className='text-xs uppercase tracking-wide text-[#607489]'>Duration</div>
                                   <div className='tabular-nums text-[#dffffc]'>
                                     {simulationRuntime(item.started_at, item.finished_at)}
                                   </div>
@@ -942,7 +944,7 @@ export default function SimulationsPage() {
             >
               <DialogHeader className='pr-20'>
                 <div className='absolute right-12 top-4 flex gap-1'>
-                  <ClickTooltip asChild aria-label={resultsDialogFullscreen ? 'Exit full screen' : 'Full screen'} content={resultsDialogFullscreen ? 'Exit full screen' : 'Full screen'}><Button
+                  <ClickTooltip asChild clickOnly aria-label={resultsDialogFullscreen ? 'Exit full screen' : 'Full screen'} content={resultsDialogFullscreen ? 'Exit full screen' : 'Full screen'}><Button
                     type='button'
                     variant='ghost'
                     size='icon'
@@ -1191,6 +1193,7 @@ export default function SimulationsPage() {
                                       <span className='flex items-center gap-1'>
                                         <span>Indexed price movement (start = 100)</span>
                                         <ClickTooltip
+                                          clickOnly
                                           aria-label='About indexed benchmark comparison'
                                           content='The benchmark is a comparison baseline, not an equivalent asset. Each line is rebased to 100 so assets with different prices can be compared by relative movement. Use the metrics above to compare strategy performance; hover a trade for its actual execution price.'
                                           triggerClassName='size-4 items-center justify-center rounded-full text-[#7f91a5] transition-colors hover:bg-[#162733] hover:text-[#38d6c7]'
@@ -1206,7 +1209,7 @@ export default function SimulationsPage() {
                                     </div>
                                     {maxChartDayOffset > 0 && (
                                       <div className='mb-3 flex items-center justify-between gap-2 text-[11px] text-[#7f91a5]'>
-                                        <ClickTooltip asChild aria-label='Previous day' content='Previous day'><Button
+                                        <ClickTooltip asChild clickOnly aria-label='Previous day' content='Previous day'><Button
                                           type='button'
                                           size='icon'
                                           variant='ghost'
@@ -1216,13 +1219,13 @@ export default function SimulationsPage() {
                                           onClick={() => {
                                             setChartDayOffsets((current) => ({ ...current, [resultKey]: chartDayOffset - 1 }))
                                             setTradePages((current) => ({ ...current, [resultKey]: 0 }))
-                                            // The tooltip is updated directly during hover; navigation only needs to hide it.
+                                            // Closing the tooltip keeps the chart controls from obscuring the updated date.
                                           }}
                                         >
                                           <ArrowLeft />
                                         </Button></ClickTooltip>
                                         <span className='text-[#b9c8d5]'>{new Date(chartWindowStart).toISOString().slice(0, 10)}</span>
-                                        <ClickTooltip asChild aria-label='Next day' content='Next day'><Button
+                                        <ClickTooltip asChild clickOnly aria-label='Next day' content='Next day'><Button
                                           type='button'
                                           size='icon'
                                           variant='ghost'
@@ -1232,7 +1235,7 @@ export default function SimulationsPage() {
                                           onClick={() => {
                                             setChartDayOffsets((current) => ({ ...current, [resultKey]: chartDayOffset + 1 }))
                                             setTradePages((current) => ({ ...current, [resultKey]: 0 }))
-                                            // The tooltip is updated directly during hover; navigation only needs to hide it.
+                                            // Closing the tooltip keeps the chart controls from obscuring the updated date.
                                           }}
                                         >
                                           <ArrowLeft className='rotate-180' />
@@ -1548,6 +1551,7 @@ export default function SimulationsPage() {
                   <div className='mt-1 flex items-center gap-1.5'>
                     <strong className='text-sm'>{draftStrategy?.[1]}</strong>
                     <ClickTooltip
+                      clickOnly
                       aria-label={`About ${draftStrategy?.[1]}`}
                       content={`${draftStrategy?.[2]} The simulation tests every short-term and long-term period combination. Smaller periods are more responsive; larger periods provide a steadier trend reference.`}
                       triggerClassName='text-[#7f91a5] transition-colors hover:text-[#38d6c7]'

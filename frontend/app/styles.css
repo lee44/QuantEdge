@@ -56,16 +56,20 @@
 
   .skeleton-shimmer::after {
     position: absolute;
-    inset: 0;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 42%;
     content: '';
-    background: linear-gradient(90deg, transparent 0%, #75e9dc12 35%, #a8fff34d 50%, #75e9dc12 65%, transparent 100%);
-    transform: translateX(-100%);
-      /* A fixed negative delay keeps separately mounted placeholders on the same shimmer phase. */
-      animation: skeleton-sweep 1.7s ease-in-out -0.85s infinite;
+    background: linear-gradient(90deg, transparent 0%, #75e9dc12 22%, #a8fff34d 50%, #75e9dc12 78%, transparent 100%);
+    transform: translateX(-140%);
+    will-change: transform;
+    /* A fixed negative delay keeps separately mounted placeholders on the same shimmer phase. */
+    animation: skeleton-sweep 1.7s ease-in-out -0.85s infinite;
   }
 
   @keyframes skeleton-sweep {
-    to { transform: translateX(100%); }
+    to { transform: translateX(340%); }
   }
 
   @media (prefers-reduced-motion: reduce) {

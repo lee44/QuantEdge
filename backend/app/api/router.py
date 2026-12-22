@@ -46,6 +46,7 @@ class TradingAgentsRequest(BaseModel):
     analysis_date: date = Field(default_factory=date.today)
     provider: Literal["openai", "tauric", "ollama", "lm_studio"] | None = None
     include_position: bool = False
+    quick: bool = False
 
 
 class KronosBarRead(BaseModel):
@@ -605,6 +606,7 @@ async def tradingagents_report(payload: TradingAgentsRequest, request: Request, 
                                  local_llm_host or research_settings.tradingagents_ollama_base_url,
             lm_studio_model or local_llm_model or research_settings.tradingagents_lm_studio_model,
             research_settings.tradingagents_lm_studio_base_url,
+            payload.quick,
             position_context,
         )
         background_tasks.add_task(execute_job, request.app.state.session_factory, record.id, arguments,
