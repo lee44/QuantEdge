@@ -109,7 +109,7 @@ function AuthenticatedShell({ children }: { children: React.ReactNode }) {
         </div>
       </aside>
       <main className='min-w-0'>
-        <header className='sticky top-0 z-10 flex h-[66px] items-center justify-between border-b border-[#1d2a38] bg-[#080d14]/80 px-4 backdrop-blur-xl md:px-8'>
+        <header className='sticky top-0 z-[60] flex h-[66px] items-center justify-between border-b border-[#1d2a38] bg-[#080d14]/80 px-4 backdrop-blur-xl md:px-8'>
           <NavbarTickerSearch />
           <div className='flex min-w-0 items-center gap-2 md:gap-5'>
             <span className='hidden text-xs tracking-[1.2px] text-[#aebbc8] md:inline'>
@@ -221,7 +221,7 @@ function NavbarTickerSearch() {
         }}
       />
       {open && query.trim() && (
-        <div id='navbar-ticker-suggestions' role='listbox' className='absolute right-0 top-10 z-50 max-h-64 w-80 overflow-y-auto rounded-md border border-[#1d2a38] bg-[#0a1119] p-1 shadow-xl'>
+        <div id='navbar-ticker-suggestions' role='listbox' className='absolute left-0 top-10 z-50 max-h-64 w-full overflow-y-auto rounded-md border border-[#1d2a38] bg-[#0a1119] p-1 shadow-xl'>
           {assets.isFetching && <p className='p-3 text-sm text-[#7f91a5]'>Searching Alpaca assets…</p>}
           {!assets.isFetching && !assets.isError && !suggestions.length && <p className='p-3 text-sm text-[#7f91a5]'>No matching Alpaca tickers.</p>}
           {assets.isError && <p className='p-3 text-sm text-[#fecdd3]'>{assets.error.message}</p>}

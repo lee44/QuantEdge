@@ -46,9 +46,19 @@ export function ClickTooltip({ "aria-label": ariaLabel, children, content, class
     const containerWidth = dialogRect?.width ?? window.innerWidth
     const maxWidth = Math.max(0, Math.min(384, containerWidth - 32))
     const triggerLeft = rect.left - (dialogRect?.left ?? 0)
+    const viewportLeft = dialogRect?.left ?? 0
+    const viewportTop = dialogRect?.top ?? 0
+    const triggerTop = rect.top - viewportTop
+    const triggerBottom = rect.bottom - viewportTop
+    const viewportHeight = dialogRect?.height ?? window.innerHeight
+    const tooltipHeight = tooltipRef.current?.offsetHeight ?? 48
+    const top = triggerTop - 8
+    const clampedTop = top - tooltipHeight < 8 && triggerBottom + tooltipHeight + 8 <= viewportHeight - 8
+      ? triggerBottom + 8 + tooltipHeight
+      : Math.max(8 + tooltipHeight, Math.min(top, viewportHeight - 8))
     setPosition({
       left: Math.max(16, Math.min(triggerLeft, containerWidth - maxWidth - 16)),
-      top: rect.top - (dialogRect?.top ?? 0) - 8,
+      top: clampedTop,
       maxWidth,
     })
     setOpen(true)

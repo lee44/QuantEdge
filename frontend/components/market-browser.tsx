@@ -77,7 +77,7 @@ export function MarketBrowser({ query, onQueryChange, onSelectSymbol, selectedSy
 
   return (
     <div className='scroll-mt-20' id='markets' aria-label='Ticker search and market details'>
-      <div className={selectedSymbol ? 'relative z-30 w-full' : 'mx-auto w-full max-w-5xl'}>
+      <div className={selectedSymbol ? 'relative w-full' : 'mx-auto w-full max-w-5xl'}>
         <div className={selectedSymbol ? 'flex w-full flex-wrap items-center justify-end gap-2' : ''}>
           {selectedSymbol && <Phase5Panel key={selectedSymbol} symbol={selectedSymbol} />}
           <div className={selectedSymbol ? 'w-64 max-w-full' : 'w-full'}>
