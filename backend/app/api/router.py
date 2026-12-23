@@ -229,6 +229,39 @@ async def create_bot(payload: BotCreate, request: Request, user: AuthenticatedUs
     return _bot_read(record)
 
 
+@router.put("/bots/{bot_id}", response_model=BotRead)
+async def edit_bot(bot_id: str, payload: BotCreate, request: Request, user: AuthenticatedUser = Depends(require_roles("ADMIN", "TRADER")), _csrf: None = Depends(csrf_protected)) -> BotRead:
+    """Update a stopped bot owned by the authenticated user.
+
+    Args:
+        bot_id: Bot identifier.
+        payload: Validated replacement bot configuration.
+        request: HTTP request with the trading resolver.
+        user: Authenticated account owner.
+        _csrf: CSRF protection dependency.
+
+    Returns:
+        Updated simulation bot.
+    """
+    service = _trading(request, user)
+    try:
+        request.app.state.market_data.get_quote(payload.symbol)
+        record = service.repository.edit_bot(
+            user.id, bot_id, payload.name, payload.strategy_id, payload.symbol,
+            {"bot_type": payload.bot_type, "fast_period": payload.fast_period, "slow_period": payload.slow_period,
+             "quantity": str(payload.quantity), "drop_percent": str(payload.drop_percent),
+             "investment_amount": str(payload.investment_amount), "frequency_count": payload.frequency_count,
+             "frequency_unit": payload.frequency_unit},
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if record is None:
+        raise HTTPException(status_code=404, detail="Bot not found")
+    return _bot_read(record)
+
+
 @router.post("/bots/{bot_id}/{action}", response_model=BotRead)
 async def change_bot(bot_id: str, action: str, request: Request, user: AuthenticatedUser = Depends(require_roles("ADMIN", "TRADER")), _csrf: None = Depends(csrf_protected)) -> BotRead:
     """Start or stop a simulation bot owned by the user.

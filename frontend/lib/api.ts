@@ -240,6 +240,7 @@ export const api = {
   bots: () => request<Bot[]>("/bots"),
   botActivity: (id: string) => request<BotActivity[]>(`/bots/${encodeURIComponent(id)}/activity`),
   createBot: (payload: object) => request<Bot>("/bots", { method: "POST", body: JSON.stringify(payload) }),
+  editBot: (id: string, payload: object) => request<Bot>(`/bots/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(payload) }),
   changeBot: (id: string, action: "start" | "stop") => request<Bot>(`/bots/${id}/${action}`, { method: "POST" }),
   deleteBot: (id: string) => request<void>(`/bots/${id}`, { method: "DELETE" }),
   simulations: (offset = 0, limit = 50) => request<SimulationSummary[]>(`/simulations?offset=${offset}&limit=${limit}`),

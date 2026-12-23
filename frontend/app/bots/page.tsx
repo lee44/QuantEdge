@@ -1,7 +1,7 @@
 'use client'
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Activity as ActivityIcon, Expand, Info, Minimize2, Trash2 } from 'lucide-react'
+import { Activity as ActivityIcon, Edit3, Expand, Info, Minimize2, Trash2 } from 'lucide-react'
 import { AppShell } from '@/components/app-shell'
 import { PageSkeleton } from '@/components/page-skeleton'
 import { api, type BotStrategyId } from '@/lib/api'
@@ -95,6 +95,7 @@ export default function BotsPage() {
   const [symbol, setSymbol] = useState('')
   const [symbolSearchOpen, setSymbolSearchOpen] = useState(false)
   const [createOpen, setCreateOpen] = useState(false)
+  const [editBot, setEditBot] = useState<{ id: string; name: string } | null>(null)
   const symbolSuggestions = useQuery({
     queryKey: ['bot-assets', symbol.trim()],
     queryFn: () => api.searchAssets(symbol.trim()),
@@ -139,6 +140,14 @@ export default function BotsPage() {
     },
     onError: (e: Error) => setError(e.message),
   })
+  const edit = useMutation({
+    mutationFn: (id: string) => api.editBot(id, {
+      name, symbol, bot_type: botType, strategy_id: strategyId, fast_period: Number(fastPeriod), slow_period: Number(slowPeriod),
+      drop_percent: dropPercent, investment_amount: investmentAmount, frequency_count: Number(frequencyCount), frequency_unit: frequencyUnit, quantity,
+    }),
+    onSuccess: () => { setEditBot(null); setCreateOpen(false); setError(''); client.invalidateQueries({ queryKey: ['bots'] }) },
+    onError: (e: Error) => setError(e.message),
+  })
   const change = useMutation({
     mutationFn: ({ id, action }: { id: string; action: 'start' | 'stop' }) => api.changeBot(id, action),
     onSuccess: () => client.invalidateQueries({ queryKey: ['bots'] }),
@@ -165,12 +174,12 @@ export default function BotsPage() {
         />
         {liveMode && <p className='mb-4 text-sm text-[#a8b7c5]'>Automated bots are unavailable in Live. Manual orders remain available from Orders.</p>}
         {error && <div className='my-2 rounded-md border border-[#fb718566] bg-[#32151d] p-3 text-[#fecdd3]'>{error}</div>}
-        <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+        <Dialog open={createOpen} onOpenChange={(open) => { setCreateOpen(open); if (!open) setEditBot(null) }}>
           <DialogContent>
             <DialogHeader>
-              <DialogTitle>Create Bot</DialogTitle>
+              <DialogTitle>{editBot ? 'Edit Bot' : 'Create Bot'}</DialogTitle>
               <DialogDescription>
-                Configure a {mode} bot. Long term bots buy on a schedule or after a decline. Bots remain stopped until started from Bot Fleet.
+              Configure a {mode} bot. Long term bots buy on a schedule or after a decline. Stop a bot before editing its configuration.
               </DialogDescription>
             </DialogHeader>
             {error && (
@@ -324,11 +333,11 @@ export default function BotsPage() {
                     (strategyId === 'scheduled-investing' && (!investmentAmount || !/^\d+(\.\d{1,2})?$/.test(investmentAmount) || Number(investmentAmount) < 0.01)))) ||
                 (botType === 'DAY_TRADING' && strategyId !== 'fear-rebound' &&
                   (!Number.isInteger(Number(fastPeriod)) || !Number.isInteger(Number(slowPeriod)) || Number(fastPeriod) < 2 || Number(slowPeriod) <= Number(fastPeriod))) ||
-                create.isPending
+                create.isPending || edit.isPending
               }
-              onClick={() => create.mutate()}
+              onClick={() => editBot ? edit.mutate(editBot.id) : create.mutate()}
             >
-              {create.isPending ? 'Creating…' : `Create ${mode} bot`}
+              {(create.isPending || edit.isPending) ? (editBot ? 'Saving…' : 'Creating…') : editBot ? 'Save changes' : `Create ${mode} bot`}
             </Button>
           </DialogContent>
         </Dialog>
@@ -440,6 +449,14 @@ export default function BotsPage() {
                     <Button variant='ghost' size='sm' onClick={() => setActivityBot({ id: bot.id, name: bot.name })}>
                       <ActivityIcon className='mr-1 size-3.5' aria-hidden='true' />Activity
                     </Button>
+                    <ClickTooltip asChild aria-label={`Edit ${bot.name}`} content={`Edit ${bot.name}`}><Button variant='ghost' size='icon' aria-label={`Edit ${bot.name}`} disabled={liveMode || account.isPending || account.isError || bot.status === 'RUNNING'} onClick={() => {
+                      setError('')
+                      setEditBot({ id: bot.id, name: bot.name })
+                      setName(bot.name); setSymbol(bot.symbol); setBotType(bot.bot_type); setStrategyId(bot.strategy_id as BotStrategyId)
+                      setFastPeriod(String(bot.parameters.fast_period ?? 5)); setSlowPeriod(String(bot.parameters.slow_period ?? 20)); setQuantity(String(bot.parameters.quantity ?? 1))
+                      setDropPercent(String(bot.parameters.drop_percent ?? 2)); setInvestmentAmount(String(bot.parameters.investment_amount ?? 100)); setFrequencyCount(String(bot.parameters.frequency_count ?? 1)); setFrequencyUnit(bot.parameters.frequency_unit ?? 'weeks')
+                      setCreateOpen(true)
+                    }}><Edit3 className='size-4' aria-hidden='true' /></Button></ClickTooltip>
                     <Button variant='secondary' size='sm' disabled={liveMode || account.isPending || account.isError} onClick={() => change.mutate({ id: bot.id, action: bot.status === 'RUNNING' ? 'stop' : 'start' })}>
                       {bot.status === 'RUNNING' ? 'Stop' : 'Start'}
                     </Button>

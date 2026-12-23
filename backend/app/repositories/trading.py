@@ -453,6 +453,38 @@ class TradingRepository:
             session.add(BotActivityRecord(bot_id=record.id, event_type="CREATED", detail=f"{record.symbol} · {record.strategy_id}"))
             return record
 
+    def edit_bot(self, user_id: str, bot_id: str, name: str, strategy_id: str, symbol: str, parameters: dict[str, object]) -> BotRecord | None:
+        """Update a stopped bot owned by the user in this trading environment.
+
+        Args:
+            user_id: Bot owner.
+            bot_id: Bot identifier.
+            name: Display name.
+            strategy_id: Strategy identifier.
+            symbol: Market symbol.
+            parameters: Complete bot configuration.
+
+        Returns:
+            The updated bot, or none when it is not owned by the user.
+
+        Raises:
+            ValueError: If the bot is currently running.
+        """
+        with self.factory.begin() as session:
+            record = session.scalar(select(BotRecord).where(
+                BotRecord.id == bot_id, BotRecord.user_id == user_id, BotRecord.environment == self.environment,
+            ))
+            if record is None:
+                return None
+            if record.status == "RUNNING":
+                raise ValueError("Stop the bot before editing its configuration")
+            record.name = name.strip()
+            record.strategy_id = strategy_id
+            record.symbol = symbol.upper().strip()
+            record.parameters_json = json.dumps(parameters, default=str)
+            session.add(BotActivityRecord(bot_id=record.id, event_type="UPDATED", detail=f"{record.symbol} · {record.strategy_id}"))
+            return record
+
     def update_bot_parameters(self, bot_id: str, parameters: dict[str, object]) -> None:
         """Persist mutable strategy state for a bot.
 

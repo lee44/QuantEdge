@@ -6,6 +6,7 @@ import { usePathname, useRouter } from 'next/navigation'
 import { AuthGate } from '@/components/auth-gate'
 import { Button } from '@/components/ui/button'
 import { ClickTooltip } from '@/components/ui/click-tooltip'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
 import { api } from '@/lib/api'
@@ -71,6 +72,7 @@ function AuthenticatedShell({ children }: { children: React.ReactNode }) {
   const notifications = useQuery({ queryKey: ['notifications'], queryFn: api.notifications, refetchInterval: 30_000 })
   const unreadNotifications = notifications.data?.filter((item) => !item.read).length ?? 0
   const tradingMode = account.data?.trading_mode === 'LIVE' ? 'Live' : account.data?.trading_mode === 'PAPER' ? 'Paper' : account.data?.trading_mode === 'SIMULATION' ? 'Simulation' : 'Loading environment'
+
   return (
     <div className={cn('min-h-screen bg-[#070b11] text-[#e9f0f7] md:grid md:transition-[grid-template-columns] md:duration-300 md:ease-in-out', sidebarCollapsed ? 'md:grid-cols-[72px_1fr]' : 'md:grid-cols-[230px_1fr]')}>
       <aside className={cn('sticky top-0 hidden h-screen flex-col overflow-hidden border-r border-[#1d2a38] bg-[#080d14] px-3.5 py-6 md:flex md:transition-[padding] md:duration-300 md:ease-in-out', sidebarCollapsed && 'px-2')}>
@@ -135,19 +137,20 @@ function AuthenticatedShell({ children }: { children: React.ReactNode }) {
                 <Link href='/notifications' onClick={() => setNotificationsOpen(false)} className='border-t border-[#1d2a38] px-4 py-3 text-center text-sm font-medium text-[#38d6c7] hover:bg-[#102521]'>View all notifications</Link>
               </div>}
             </div>
-            <div className='relative'>
-              <Button variant='ghost' size='icon' aria-label='Account menu' aria-expanded={profileOpen} aria-controls='account-popover' className='size-9 rounded-full bg-[#16302d] text-xs font-extrabold text-[#38d6c7] hover:bg-[#20534c]' onClick={() => setProfileOpen((open) => !open)}>QE</Button>
-              {profileOpen && <div id='account-popover' role='dialog' aria-label='Account menu' className='absolute right-0 top-11 z-50 w-64 overflow-hidden rounded-lg border border-[#1d2a38] bg-[#0a1119] shadow-2xl'>
+            <DropdownMenu open={profileOpen} onOpenChange={setProfileOpen}>
+              <DropdownMenuTrigger asChild><Button variant='ghost' size='icon' aria-label='Account menu' className='size-9 rounded-full bg-[#16302d] text-xs font-extrabold text-[#38d6c7] hover:bg-[#20534c]'>QE</Button></DropdownMenuTrigger>
+              <DropdownMenuContent align='end' className='w-64 p-0'>
                 <div className='flex items-center gap-3 border-b border-[#1d2a38] px-4 py-3'>
                   <span className='grid size-9 shrink-0 place-items-center rounded-full bg-[#16302d] text-[#38d6c7]'><UserRound className='size-4' /></span>
                   <div className='min-w-0'><strong className='block truncate text-sm'>{me.data?.email ?? 'Signed-in account'}</strong><span className='text-xs text-[#7f91a5]'>{me.data?.role ?? 'Account'}</span></div>
                 </div>
                 <div className='border-b border-[#1d2a38] px-4 py-3'><span className='block text-[10px] font-semibold uppercase tracking-[1.2px] text-[#7f91a5]'>Trading environment</span><span className='mt-1 flex items-center gap-2 text-sm'><i className='inline-block size-2 rounded-full bg-[#4ade80]' />{tradingMode}</span></div>
-                <Link href='/settings' onClick={() => setProfileOpen(false)} className='flex items-center gap-3 px-4 py-3 text-sm text-[#aebbc8] hover:bg-[#102521] hover:text-[#dffffc]'><Settings className='size-4' />Settings</Link>
-                <button type='button' disabled={logout.isPending} onClick={() => logout.mutate()} className='flex w-full items-center gap-3 border-t border-[#1d2a38] px-4 py-3 text-left text-sm text-[#aebbc8] hover:bg-[#102521] hover:text-[#dffffc] disabled:opacity-50'><LogOut className='size-4' />{logout.isPending ? 'Signing out…' : 'Sign out'}</button>
+                <DropdownMenuItem asChild><Link href='/settings'><Settings className='size-4' />Settings</Link></DropdownMenuItem>
+                <DropdownMenuSeparator className='m-0 h-px bg-[#1d2a38]' />
+                <DropdownMenuItem disabled={logout.isPending} onSelect={() => logout.mutate()}><LogOut className='size-4' />{logout.isPending ? 'Signing out…' : 'Sign out'}</DropdownMenuItem>
                 {logout.error && <p role='alert' className='px-4 pb-3 text-xs text-[#fecdd3]'>{logout.error.message}</p>}
-              </div>}
-            </div>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
         </header>
         {children}
