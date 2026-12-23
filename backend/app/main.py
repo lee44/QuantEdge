@@ -112,7 +112,7 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
         # cancelled together with the FastAPI lifespan.
         """Evaluate bots periodically."""
         while True:
-            await asyncio.sleep(60)
+            await asyncio.sleep(10)
             await evaluate_persisted_bots(
                 app.state.trading,
                 owner=worker_owner,

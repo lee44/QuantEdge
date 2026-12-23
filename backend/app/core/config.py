@@ -21,7 +21,7 @@ class Settings(BaseSettings):
     live_trading_enabled: bool = True
     cors_origins: list[str] | str = ["http://localhost:3000"]
     log_level: str = "INFO"
-    database_url: str = "sqlite:///./quantedge.db"
+    database_url: str = f"sqlite:///{(Path(__file__).resolve().parents[2] / 'quantedge.db').as_posix()}"
     session_cookie_secure: bool = False
     session_ttl_hours: int = Field(default=12, gt=0, le=168)
     bootstrap_admin_email: str | None = None

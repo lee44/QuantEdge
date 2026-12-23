@@ -1,7 +1,7 @@
 'use client'
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Activity as ActivityIcon, Info, Trash2 } from 'lucide-react'
+import { Activity as ActivityIcon, Expand, Info, Minimize2, Trash2 } from 'lucide-react'
 import { AppShell } from '@/components/app-shell'
 import { PageSkeleton } from '@/components/page-skeleton'
 import { api, type BotStrategyId } from '@/lib/api'
@@ -92,7 +92,15 @@ export default function BotsPage() {
   const liveMode = account.data?.trading_mode?.toUpperCase() === 'LIVE'
   const mode = liveMode ? 'live' : account.data?.trading_mode?.toUpperCase() === 'PAPER' ? 'paper' : 'simulation'
   const [name, setName] = useState('')
-  const [symbol, setSymbol] = useState('AAPL')
+  const [symbol, setSymbol] = useState('')
+  const [symbolSearchOpen, setSymbolSearchOpen] = useState(false)
+  const [createOpen, setCreateOpen] = useState(false)
+  const symbolSuggestions = useQuery({
+    queryKey: ['bot-assets', symbol.trim()],
+    queryFn: () => api.searchAssets(symbol.trim()),
+    enabled: createOpen && symbolSearchOpen && symbol.trim().length > 0,
+    staleTime: 60_000,
+  })
   const [strategyId, setStrategyId] = useState<BotStrategyId>('ema-trend')
   const [botType, setBotType] = useState<BotType>('DAY_TRADING')
   const [fastPeriod, setFastPeriod] = useState('5')
@@ -102,9 +110,9 @@ export default function BotsPage() {
   const [frequencyUnit, setFrequencyUnit] = useState<FrequencyUnit>('weeks')
   const [dropPercent, setDropPercent] = useState('2')
   const [investmentAmount, setInvestmentAmount] = useState('100')
-  const [createOpen, setCreateOpen] = useState(false)
   const [deleteRequest, setDeleteRequest] = useState<{ id: string; name: string } | null>(null)
   const [activityBot, setActivityBot] = useState<{ id: string; name: string } | null>(null)
+  const [activityExpanded, setActivityExpanded] = useState(false)
   const [error, setError] = useState('')
   const create = useMutation({
     mutationFn: () =>
@@ -123,6 +131,8 @@ export default function BotsPage() {
       }),
     onSuccess: () => {
       setName('')
+      setSymbol('')
+      setSymbolSearchOpen(false)
       setError('')
       setCreateOpen(false)
       client.invalidateQueries({ queryKey: ['bots'] })
@@ -173,29 +183,40 @@ export default function BotsPage() {
                 <FieldLabel description='A name to identify this bot in Bot Fleet.'>Name</FieldLabel>
                 <Input className='mt-2' value={name} onChange={(e) => setName(e.target.value)} placeholder='Morning trend' />
               </label>
-              <label className={fieldLabelClass}>
+              <div className={fieldLabelClass}>
                 <FieldLabel description='The stock ticker the bot will evaluate and trade.'>Symbol</FieldLabel>
-                <Input className='mt-2' value={symbol} onChange={(e) => setSymbol(e.target.value.toUpperCase())} />
-              </label>
+                <div className='relative mt-2'>
+                  <Input aria-label='Symbol' autoComplete='off' placeholder='Search ticker or company' value={symbol} onChange={(e) => { setSymbol(e.target.value.toUpperCase()); setSymbolSearchOpen(true) }} onFocus={() => setSymbolSearchOpen(true)} onBlur={() => window.setTimeout(() => setSymbolSearchOpen(false), 150)} />
+                  {symbolSearchOpen && symbol.trim() && symbolSuggestions.data?.assets.length ? <div className='absolute left-0 top-11 z-[102] w-full overflow-hidden rounded-md border border-[#1d2a38] bg-[#0a1119] p-1 shadow-xl'>
+                    {symbolSuggestions.data.assets.slice(0, 6).map((asset) => <button key={asset.symbol} type='button' className='flex w-full gap-3 rounded px-3 py-2 text-left text-sm hover:bg-[#15302c]' onMouseDown={(event) => event.preventDefault()} onClick={() => { setSymbol(asset.symbol); setSymbolSearchOpen(false) }}>
+                      <strong className='min-w-16 text-[#38d6c7]'>{asset.symbol}</strong><span className='truncate text-[#a8b7c5]'>{asset.name}</span>
+                    </button>)}
+                  </div> : null}
+                </div>
+              </div>
               <div className={`${fieldLabelClass} sm:col-span-2`}>
                 <FieldLabel description='Day trading can buy or sell from its trend signal. Long term bots buy only.'>Bot type</FieldLabel>
-                <Select
-                  value={botType}
-                  onValueChange={(value: BotType) => {
-                    setBotType(value)
-                    setStrategyId(value === 'DAY_TRADING' ? 'ema-trend' : 'scheduled-investing')
-                    setFastPeriod(value === 'DAY_TRADING' ? '5' : '50')
-                    setSlowPeriod(value === 'DAY_TRADING' ? '20' : '200')
-                  }}
-                >
-                  <SelectTrigger className='mt-2' aria-label='Bot type'>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent position='popper' side='bottom' align='start' sideOffset={4} className='w-[var(--radix-select-trigger-width)]'>
-                    <SelectItem value='DAY_TRADING'>Day trading</SelectItem>
-                    <SelectItem value='LONG_TERM'>Long term · buy only</SelectItem>
-                  </SelectContent>
-                </Select>
+                <div className='mt-2 grid grid-cols-2 gap-2' role='group' aria-label='Bot type'>
+                  {([
+                    ['DAY_TRADING', 'Day trading'],
+                    ['LONG_TERM', 'Long term · buy only'],
+                  ] as const).map(([value, label]) => (
+                    <Button
+                      key={value}
+                      type='button'
+                      variant={botType === value ? 'default' : 'outline'}
+                      aria-pressed={botType === value}
+                      onClick={() => {
+                        setBotType(value)
+                        setStrategyId(value === 'DAY_TRADING' ? 'ema-trend' : 'scheduled-investing')
+                        setFastPeriod(value === 'DAY_TRADING' ? '5' : '50')
+                        setSlowPeriod(value === 'DAY_TRADING' ? '20' : '200')
+                      }}
+                    >
+                      {label}
+                    </Button>
+                  ))}
+                </div>
               </div>
               {botType === 'LONG_TERM' && (
                 <p className='sm:col-span-2 text-xs text-[#7f91a5]'>Long term bots only propose buys. Scheduled investing uses a current quote; dip buying uses completed daily bars.</p>
@@ -335,33 +356,49 @@ export default function BotsPage() {
             </div>
           </DialogContent>
         </Dialog>
-        <Dialog open={activityBot !== null} onOpenChange={(open) => { if (!open) setActivityBot(null) }}>
-          <DialogContent>
-            <DialogHeader>
-              <DialogTitle>{activityBot?.name} activity</DialogTitle>
-              <DialogDescription>Signals, order decisions, worker status changes, and errors for this bot.</DialogDescription>
+        <Dialog open={activityBot !== null} onOpenChange={(open) => { if (!open) { setActivityBot(null); setActivityExpanded(false) } }}>
+          <DialogContent className={`flex max-h-[calc(100vh-2rem)] flex-col gap-0 overflow-hidden border-[#263747] bg-[#080d12] p-0 font-mono transition-[width,height] duration-200 ${activityExpanded ? 'h-[min(90vh,900px)] w-[calc(100%-1rem)] max-w-none sm:w-[calc(100%-3rem)] sm:rounded-lg' : 'h-[min(60vh,520px)] w-[min(46rem,calc(100%-2rem))] rounded-lg'}`}>
+            <DialogHeader className='mb-0 border-b border-[#263747] bg-[#101820] px-5 py-4 pr-12 sm:px-7'>
+              <div className='flex items-start justify-between gap-4'>
+                <div className='min-w-0 space-y-2'>
+                  <DialogTitle>{activityBot?.name} activity</DialogTitle>
+                  <DialogDescription className='text-xs'>Live worker trace · refreshes every 10 seconds · worker checks every 10 seconds</DialogDescription>
+                </div>
+                <Button variant='ghost' size='sm' className='mr-5 shrink-0 text-[#a8b7c5]' aria-label={activityExpanded ? 'Shrink activity window' : 'Expand activity window'} onClick={() => setActivityExpanded((expanded) => !expanded)}>
+                  {activityExpanded ? <Minimize2 className='mr-1.5 size-4' aria-hidden='true' /> : <Expand className='mr-1.5 size-4' aria-hidden='true' />}
+                  {activityExpanded ? 'Shrink' : 'Expand'}
+                </Button>
+              </div>
             </DialogHeader>
+            {bots.data?.find((bot) => bot.id === activityBot?.id) && (() => {
+              const selectedBot = bots.data.find((bot) => bot.id === activityBot?.id)!
+              return <div className='flex items-center gap-2 border-b border-[#1c2934] px-5 py-2 text-xs text-[#8ea0af] sm:px-7'>
+                <span className={`size-2 rounded-full ${selectedBot.status === 'RUNNING' ? 'bg-emerald-400 shadow-[0_0_8px_#34d399]' : 'bg-slate-500'}`} />
+                <span>BOT STATUS</span><strong className='text-[#d6e0e8]'>{selectedBot.status}</strong>
+                <span className='ml-auto text-[#607286]'>{activity.data?.length ?? 0} EVENTS</span>
+              </div>
+            })()}
             {activity.isLoading ? (
-              <p className='py-6 text-sm text-[#7f91a5]'>Loading activity…</p>
+              <p className='flex-1 px-5 py-6 text-sm text-[#7f91a5] sm:px-7'>Connecting to worker log…</p>
             ) : activity.isError ? (
-              <p role='alert' className='py-6 text-sm text-[#fecdd3]'>Unable to load bot activity: {(activity.error as Error).message}</p>
+              <p role='alert' className='flex-1 px-5 py-6 text-sm text-[#fecdd3] sm:px-7'>Log stream error: {(activity.error as Error).message}</p>
             ) : activity.data?.length ? (
-              <ol className='max-h-[55vh] space-y-3 overflow-y-auto pr-1'>
+              <ol aria-label='Bot execution log, newest first' className='min-h-0 flex-1 overflow-y-auto px-3 py-3 sm:px-5'>
                 {activity.data.map((item) => (
-                  <li key={item.id} className='rounded-md border border-[#1d2a38] bg-[#0a1017] p-3'>
-                    <div className='flex items-center justify-between gap-3'>
-                      <strong className={`text-xs uppercase tracking-wide ${item.event_type === 'ERROR' || item.event_type === 'RISK_REJECTED' ? 'text-[#fb7185]' : item.event_type === 'SIGNAL' || item.event_type === 'ORDER_RESULT' ? 'text-[#7dd3fc]' : 'text-[#a8b7c5]'}`}>
-                        {item.event_type.replaceAll('_', ' ')}
-                      </strong>
-                      <time className='shrink-0 text-xs text-[#607286]' dateTime={item.created_at}>{new Date(item.created_at).toLocaleString()}</time>
-                    </div>
-                    {item.detail && <p className='mt-2 break-words text-sm text-[#c5d0dc]'>{item.detail}</p>}
+                  <li key={item.id} className='grid grid-cols-[auto_minmax(112px,180px)_1fr] gap-x-3 border-b border-[#14202a] px-2 py-2.5 text-xs leading-relaxed hover:bg-[#0c141b] sm:grid-cols-[auto_170px_minmax(150px,190px)_1fr] sm:gap-x-4'>
+                    <span className='pt-px text-[#4e6475]'>{String(activity.data.length - activity.data.indexOf(item)).padStart(3, '0')}</span>
+                    <time className='whitespace-nowrap text-[#687f90]' dateTime={item.created_at}>{new Date(item.created_at.endsWith('Z') || /[+-]\d{2}:\d{2}$/.test(item.created_at) ? item.created_at : `${item.created_at}Z`).toLocaleString()}</time>
+                    <strong className={`col-span-1 break-words uppercase tracking-wide ${item.event_type === 'ERROR' || item.event_type === 'RISK_REJECTED' || item.event_type === 'WORKER_EXCEPTION' ? 'text-[#fb7185]' : item.event_type === 'SIGNAL' || item.event_type === 'ORDER_RESULT' || item.event_type === 'RISK_DECISION' ? 'text-[#7dd3fc]' : 'text-[#a8b7c5]'}`}>
+                      {item.event_type.replaceAll('_', ' ')}
+                    </strong>
+                    {item.detail && <p className='col-span-3 mt-1 break-words pl-7 text-[#bdcbd5] sm:col-span-1 sm:mt-0 sm:pl-0'>{item.detail}</p>}
                   </li>
                 ))}
               </ol>
             ) : (
-              <p className='py-6 text-sm text-[#7f91a5]'>No activity recorded yet. Start this bot and make sure the bot worker is running.</p>
+              <div className='flex flex-1 items-start px-5 py-6 text-xs text-[#718596] sm:px-7'><span className='mr-3 text-[#3b8f66]'>&gt;</span>No events recorded yet. Start the bot to begin logging.</div>
             )}
+            <div className='border-t border-[#1c2934] bg-[#0c1319] px-5 py-2 text-[10px] text-[#506575] sm:px-7'>BOT TRACE · LOCAL TIME · NEWEST EVENT FIRST</div>
           </DialogContent>
         </Dialog>
         <Card>
